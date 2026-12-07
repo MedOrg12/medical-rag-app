@@ -175,6 +175,8 @@ body { overflow: hidden; }
   background: #f6f7f5;
   border-right: 1px solid #e6e9e5;
   transition: transform .2s ease;
+  /* Short screens (phones in landscape) scroll the sidebar so the account control stays reachable. */
+  overflow-y: auto;
 }
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 26px; }
 .sidebar-heading .brand { gap: 8px; font-size: 14px; white-space: nowrap; }
