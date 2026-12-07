@@ -42,7 +42,7 @@ Sign-in uses [Clerk](https://clerk.com). Access is split two ways:
 | Patient view (`/`), `/status`, `/ready`, `POST /ask` | Everyone |
 | Developer workbench (`/dev`) and its API: `/health`, `/sources`, `/library`, `/library/documents`, `/ingest`, `/ingest/status`, `/eval/questions`, `/eval/run` | Signed-in users whose Clerk **public metadata** contains `{"admin": true}` |
 
-The patient view also offers an optional sign-in: a "Sign in" button in the top bar, replaced by the Clerk account button once signed in. It changes nothing about what a visitor can do, and chat history stays in the browser. The button is hidden when the Clerk keys are missing or `RAG_AUTH_DISABLED` is set.
+The patient view also offers an optional sign-in: a "Sign in" button at the bottom of the chat sidebar, replaced by the Clerk account button once signed in. It changes nothing about what a visitor can do, and chat history stays in the browser. The button is hidden when the Clerk keys are missing or `RAG_AUTH_DISABLED` is set.
 
 Set the keys from the Clerk dashboard (API keys page) in `.env` at the repository root. `python app.py` and Docker Compose both read it:
 
@@ -381,7 +381,13 @@ The default page at `/` is a patient and caregiver question-and-answer view. It 
 plain-language patient mode and the server's configured retrieval defaults, with no
 model settings, ingestion controls, or evaluation panels. Answers support readable
 paragraphs/lists, inline citations, expandable sources per answer, copying, and retrying.
-Questions stay in the current page only; the UI does not persist them in browser storage.
+The collapsible sidebar keeps separate conversations in browser local storage. Use **New chat**
+to start a conversation while keeping earlier chats, search questions and answers, reopen a
+chat, or delete it. Chats are grouped by their most recent activity. The sidebar becomes a
+drawer on smaller screens. Existing single-thread browser history migrates automatically.
+History stays in this browser and is not synced to an account; clearing site data removes it.
+If storage is full or blocked, the app displays a notice and keeps changes for the current
+page session only.
 Each question is answered independently; previous messages are not sent to the model.
 
 Open `/dev` for the developer workbench, including corpus ingestion, source search,
@@ -571,6 +577,19 @@ In-scope answers without cited evidence or with citation-ID warnings fail the co
 an uncited confident answer is not automatically counted as a refusal.
 
 Run the shared evidence renderer's regression tests with `node --test tests/test_evidence_ui.cjs`.
+The conversation sidebar also has optional browser regression tests. With the app running,
+install Playwright in a temporary directory and run:
+
+```bash
+npm install --prefix /tmp/medical-rag-browser-check playwright
+RUN_BROWSER_TESTS=1 NODE_PATH=/tmp/medical-rag-browser-check/node_modules \
+  node --test tests/test_chat_history.cjs
+```
+
+On macOS the tests use installed Google Chrome. Elsewhere, install Playwright's Chromium
+(`playwright install chromium`) or set `CHROME_PATH` to a browser executable.
+Set `CHAT_TEST_URL` to test a server on a different port. Tests use isolated browser contexts
+and stub answer requests, leaving existing user history and model providers untouched.
 
 ## Medical Safety
 
