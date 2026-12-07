@@ -1,6 +1,7 @@
 "use strict";
 
 const ui = {
+  workspace: document.querySelector("#workspace"),
   form: document.querySelector("#ask-form"),
   question: document.querySelector("#question"),
   send: document.querySelector("#send"),
@@ -16,6 +17,7 @@ const ui = {
   userButton: document.querySelector("#user-button"),
 };
 
+const THEME_KEY = "stroke-companion:theme";
 const LEGACY_HISTORY_KEY = "stroke-companion:thread:v1";
 const HISTORY_KEY = "stroke-companion:chats:v2";
 const ACTIVE_CHAT_KEY = "stroke-companion:active-chat:v2";
@@ -346,16 +348,29 @@ function renderAnswer(article, payload) {
   tools.className = "answer-tools";
   const groups = document.createElement("div");
   groups.className = "source-groups";
-  for (const [items, label] of [[citations, "Sources cited in answer"], [otherEvidence, "Other retrieved passages"]]) {
-    if (!items.length) continue;
-    const details = document.createElement("details");
-    details.className = "sources";
-    details.innerHTML = `<summary>${icon("file-text")}<span>${label} (${items.length})</span>${icon("chevron-down", "chevron")}</summary>`;
-    const list = document.createElement("div");
-    list.className = "source-list";
-    list.innerHTML = EvidenceUI.sources(items, `${article.id}-source`);
-    details.append(list);
-    groups.append(details);
+  // One "Sources" disclosure at the foot of the answer; each source type is a
+  // dropdown inside it, so the reader chooses which kind to open.
+  const sourceTypes = [[citations, "Sources cited in answer"], [otherEvidence, "Other retrieved passages"]]
+    .filter(([items]) => items.length);
+  if (sourceTypes.length) {
+    const total = sourceTypes.reduce((sum, [items]) => sum + items.length, 0);
+    const root = document.createElement("details");
+    root.className = "sources sources-root";
+    root.innerHTML = `<summary>${icon("file-text")}<span>Sources (${total})</span>${icon("chevron-down", "chevron")}</summary>`;
+    const types = document.createElement("div");
+    types.className = "source-types";
+    for (const [items, label] of sourceTypes) {
+      const details = document.createElement("details");
+      details.className = "sources source-type";
+      details.innerHTML = `<summary><span>${label} (${items.length})</span>${icon("chevron-down", "chevron")}</summary>`;
+      const list = document.createElement("div");
+      list.className = "source-list";
+      list.innerHTML = EvidenceUI.sources(items, `${article.id}-source`);
+      details.append(list);
+      types.append(details);
+    }
+    root.append(types);
+    groups.append(root);
   }
   tools.append(groups);
   const copy = document.createElement("button");
@@ -375,6 +390,65 @@ function renderAnswer(article, payload) {
   });
   tools.append(copy);
   article.append(tools);
+}
+
+// Follow a growing answer only when the reader is already at the bottom, so streaming
+// never yanks the page away from someone reading further up.
+function keepStreamInView() {
+  const distance = ui.workspace.scrollHeight - ui.workspace.scrollTop - ui.workspace.clientHeight;
+  if (distance < 140) ui.workspace.scrollTop = ui.workspace.scrollHeight;
+}
+
+// Paints streamed text at most once per frame; tokens arrive far faster than that.
+function streamingAnswer(article) {
+  const body = article.querySelector(".answer-body");
+  let text = "";
+  let frame = 0;
+  const paint = () => {
+    frame = 0;
+    body.innerHTML = EvidenceUI.answer(text, [], `${article.id}-source`, { pending: true });
+    keepStreamInView();
+  };
+  return {
+    push(delta, replace) {
+      if (!text) body.classList.add("streaming");
+      text = replace ? delta : text + delta;
+      if (!frame) frame = requestAnimationFrame(paint);
+    },
+    done() {
+      if (frame) cancelAnimationFrame(frame);
+      body.classList.remove("streaming");
+    },
+    get started() {
+      return Boolean(text);
+    },
+  };
+}
+
+// Reads an SSE body, handing each decoded event to onEvent as it arrives.
+async function readEventStream(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+    let boundary;
+    // Frames are separated by a blank line; a partial tail stays buffered for the next read.
+    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const data = frame.split("\n").filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim()).join("");
+      if (!data) continue;
+      try {
+        onEvent(JSON.parse(data));
+      } catch {
+        // A frame we cannot parse is skipped; a missing "done" is caught by the caller.
+      }
+    }
+  }
 }
 
 async function ask(question, existingArticle = null) {
@@ -403,17 +477,35 @@ async function ask(question, existingArticle = null) {
   updateControls();
   article.scrollIntoView({ behavior: "smooth", block: "start" });
   let response;
+  const stream = streamingAnswer(article);
   try {
-    response = await fetch("/ask", {
+    response = await fetch("/ask/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, answer_mode: "patient" }),
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error("Request failed");
-    const payload = await response.json();
-    // The conversation changed or was deleted while waiting; drop the result.
+    if (!response.ok || !response.body) throw new Error("Request failed");
+    let payload = null;
+    let failure = null;
+    await readEventStream(response, (event) => {
+      // The conversation changed or was deleted while waiting; stop touching the page.
+      if (activeRequest !== controller) return;
+      if (event.type === "delta") {
+        if (!stream.started) ui.status.textContent = "Writing your answer...";
+        stream.push(String(event.text || ""), Boolean(event.replace));
+      } else if (event.type === "done") {
+        payload = event.payload;
+      } else if (event.type === "error") {
+        failure = event;
+      }
+    });
     if (activeRequest !== controller) return;
+    // Errors arrive in-band because the response has already started with a 200.
+    if (failure) throw Object.assign(new Error("Answer failed"), { status: failure.status });
+    if (!payload) throw new Error("The answer stream ended early");
+    // Re-render from the final payload: it carries the citations, which can only be
+    // resolved once the full text exists.
     renderAnswer(article, payload);
     entry.payload = payload;
     saveEntry(entry);
@@ -422,7 +514,7 @@ async function ask(question, existingArticle = null) {
     if (activeRequest !== controller) return;
     renderError(article, entry, error.name === "AbortError"
       ? "You stopped waiting for this answer."
-      : response?.status === 409
+      : (error.status ?? response?.status) === 409
         ? "The study library is not ready yet. Please try again later."
         : "We could not get an answer right now. Please try again.");
     ui.status.textContent = error.name === "AbortError" ? "Stopped" : "Answer unavailable";
@@ -431,6 +523,7 @@ async function ask(question, existingArticle = null) {
       resizeQuestion();
     }
   } finally {
+    stream.done();
     if (activeRequest === controller) {
       activeRequest = null;
       updateControls();
@@ -494,6 +587,10 @@ document.querySelector("#new-session").addEventListener("click", () => {
 
 // Other tabs update the list without changing this tab's selected conversation.
 window.addEventListener("storage", (event) => {
+  if (event.key === THEME_KEY) {
+    applyTheme(currentTheme());
+    return;
+  }
   if (event.key !== HISTORY_KEY && event.key !== null) return;
   const chats = loadChats();
   if (activeChatId && !chats.some((chat) => chat.id === activeChatId)) startFresh();
@@ -552,9 +649,47 @@ async function setUpAccount() {
   render();
 }
 
+// Appearance. The inline script in index.html has already set data-theme to avoid a flash;
+// this keeps the button in step and follows the system until the reader chooses for themselves.
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+const themeToggle = document.querySelector("#toggle-theme");
+
+function storedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    return saved === "dark" || saved === "light" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function currentTheme() {
+  return storedTheme() || (systemDark.matches ? "dark" : "light");
+}
+
+function applyTheme(theme) {
+  const dark = theme === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const label = dark ? "Switch to light mode" : "Switch to dark mode";
+  themeToggle.setAttribute("aria-pressed", String(dark));
+  themeToggle.setAttribute("aria-label", label);
+  themeToggle.title = label;
+}
+
+themeToggle.addEventListener("click", () => {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  try { localStorage.setItem(THEME_KEY, next); } catch { /* Applies to this page either way. */ }
+  applyTheme(next);
+});
+
+systemDark.addEventListener("change", () => {
+  if (!storedTheme()) applyTheme(currentTheme());
+});
+
+applyTheme(currentTheme());
+
 const mobileSidebar = window.matchMedia("(max-width: 800px)");
 const sidebar = document.querySelector("#chat-sidebar");
-const workspace = document.querySelector("#workspace");
 const sidebarToggle = document.querySelector("#toggle-sidebar");
 let sidebarOpen = !mobileSidebar.matches;
 
@@ -563,12 +698,15 @@ function setSidebar(open) {
   document.body.classList.toggle("sidebar-open", open);
   document.body.classList.toggle("sidebar-collapsed", !open);
   sidebar.inert = !open;
-  workspace.inert = open && mobileSidebar.matches;
+  ui.workspace.inert = open && mobileSidebar.matches;
   document.querySelector("#sidebar-backdrop").hidden = !(open && mobileSidebar.matches);
   sidebarToggle.setAttribute("aria-expanded", String(open));
   sidebarToggle.setAttribute("aria-label", open ? "Close sidebar" : "Open sidebar");
   sidebarToggle.title = open ? "Close sidebar" : "Open sidebar";
-  if (open && mobileSidebar.matches) document.querySelector("#close-sidebar").focus();
+  // The topbar toggle hides while the sidebar is open, so hand focus to the sidebar's own control.
+  if (open && (mobileSidebar.matches || document.activeElement === sidebarToggle)) {
+    document.querySelector("#close-sidebar").focus();
+  }
 }
 
 sidebarToggle.addEventListener("click", () => setSidebar(!sidebarOpen));

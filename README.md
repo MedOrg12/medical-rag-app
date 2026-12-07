@@ -39,7 +39,7 @@ Sign-in uses [Clerk](https://clerk.com). Access is split two ways:
 
 | Area | Who can use it |
 | --- | --- |
-| Patient view (`/`), `/status`, `/ready`, `POST /ask` | Everyone |
+| Patient view (`/`), `/status`, `/ready`, `POST /ask`, `POST /ask/stream` | Everyone |
 | Developer workbench (`/dev`) and its API: `/health`, `/sources`, `/library`, `/library/documents`, `/ingest`, `/ingest/status`, `/eval/questions`, `/eval/run` | Signed-in users whose Clerk **public metadata** contains `{"admin": true}` |
 
 The patient view also offers an optional sign-in: a "Sign in" button at the bottom of the chat sidebar, replaced by the Clerk account button once signed in. It changes nothing about what a visitor can do, and chat history stays in the browser. The button is hidden when the Clerk keys are missing or `RAG_AUTH_DISABLED` is set.
@@ -409,8 +409,8 @@ This is a separate UI on the same server, not a separate deployment or an access
 boundary. The existing API endpoints remain available.
 
 The patient UI uses `static/index.html`, `static/patient.css`, and `static/patient.js`
-and calls only `/status` and `/ask`. `/status` checks index availability without querying
-Ollama. The developer UI uses `static/dev.html`, `static/dev.css`, and `static/dev.js`.
+and calls only `/status` and `/ask/stream`. `/status` checks index availability without
+querying Ollama. The developer UI uses `static/dev.html`, `static/dev.css`, and `static/dev.js`.
 Both work without a frontend build step
 or external assets; the included icons are from Lucide (license in `static/icons-LICENSE.txt`).
 
@@ -429,6 +429,34 @@ query optimizations.
 reranking, generation, and total pipeline time. A large JSON index still has a one-time
 load cost after a server restart. Generation time also depends on the configured provider
 and any retries; changing the model will not resolve slow retrieval.
+
+### Streamed answers
+
+`POST /ask/stream` takes the same body as `/ask` and returns Server-Sent Events, so text
+appears while the model is still writing instead of after it finishes. It does not make
+generation faster; it removes the wait before the first words show up. The patient view
+uses it by default. Event types, each sent as one `data:` frame:
+
+| Event | Meaning |
+| --- | --- |
+| `{"type":"delta","text":...,"replace":false}` | Append this text. `replace: true` means discard what was streamed so far and use this instead, which happens when a backend fails partway through and the extractive fallback supersedes the partial answer. |
+| `{"type":"done","payload":{...}}` | The complete `/ask` payload, including citations. |
+| `{"type":"error","status":409,"detail":...}` | The request failed with the status `/ask` would have returned. |
+
+Citations are resolved against the finished answer, so they can only arrive with `done`;
+clients should re-render from that payload rather than keep the text they assembled.
+Because the response starts with a 200 as soon as the first frame leaves, failures are
+reported as an `error` event rather than an HTTP status. `/ask` is unchanged and remains
+the right endpoint for scripts, evaluation, and the developer workbench.
+
+```bash
+curl -N -X POST http://127.0.0.1:8000/ask/stream \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What should I eat after a stroke?","answer_mode":"patient"}'
+```
+
+Backends that cannot stream (extractive, and any provider without a streaming API) send
+the whole answer as a single `delta`, so the endpoint works regardless of configuration.
 
 ### Answer Synthesis
 

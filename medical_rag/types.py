@@ -88,6 +88,17 @@ class IngestionReport:
 
 
 @dataclass(frozen=True)
+class AnswerPiece:
+    """One streamed fragment of a generated answer."""
+
+    text: str
+    # A backend that fails partway through leaves text already shown to the reader. The
+    # fallback answer that replaces it sets this so callers discard what came before
+    # instead of appending a second answer to half of the first one.
+    replaces_previous: bool = False
+
+
+@dataclass(frozen=True)
 class RagAnswer:
     question: str
     answer: str
@@ -108,3 +119,15 @@ class RagAnswer:
         payload = asdict(self)
         payload["citations"] = [citation.to_dict() for citation in self.citations]
         return payload
+
+
+@dataclass(frozen=True)
+class AnswerComplete:
+    """Closes a streamed answer with the same payload the blocking endpoint returns."""
+
+    answer: RagAnswer
+
+
+# Citations are resolved against the finished answer text, so a streamed response is a run
+# of pieces followed by exactly one AnswerComplete carrying the authoritative payload.
+AnswerEvent = AnswerPiece | AnswerComplete

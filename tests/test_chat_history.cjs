@@ -8,6 +8,16 @@ const KEY = "stroke-companion:chats:v2";
 const LEGACY_KEY = "stroke-companion:thread:v1";
 const baseURL = process.env.CHAT_TEST_URL || "http://127.0.0.1:8000";
 const answer = { answer: "A saved answer about recovery.", citations: [], generation_model: "test" };
+// The patient view reads /ask/stream as SSE: text deltas, then the full payload.
+const answerStream = [
+  ...["A saved ", "answer about ", "recovery."].map((text) => ({ type: "delta", text })),
+  { type: "done", payload: answer },
+].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+const fulfillStream = (route) => route.fulfill({
+  status: 200,
+  contentType: "text/event-stream",
+  body: answerStream,
+});
 
 describe("conversation sidebar", { skip: process.env.RUN_BROWSER_TESTS !== "1" }, () => {
   let browser;
@@ -26,7 +36,7 @@ describe("conversation sidebar", { skip: process.env.RUN_BROWSER_TESTS !== "1" }
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await context.route("**/status", (route) => route.fulfill({ json: { ready: true } }));
-    await context.route("**/ask", (route) => route.fulfill({ json: answer }));
+    await context.route("**/ask/stream", fulfillStream);
     await page.goto(baseURL);
     await page.waitForFunction(() => document.querySelector("#composer-status").textContent === "Ready for your question");
     return { context, page, errors };
@@ -98,7 +108,7 @@ describe("conversation sidebar", { skip: process.env.RUN_BROWSER_TESTS !== "1" }
       await page.locator("#new-session").click();
       let finish;
       const waiting = new Promise((resolve) => { finish = resolve; });
-      await context.route("**/ask", async (route) => { await waiting; await route.fulfill({ json: answer }).catch(() => {}); });
+      await context.route("**/ask/stream", async (route) => { await waiting; await fulfillStream(route).catch(() => {}); });
       await page.locator("#question").fill("Slow question");
       await page.locator("#send").click();
       await page.getByRole("button", { name: "Slow question", exact: true }).waitFor();
@@ -122,7 +132,7 @@ describe("conversation sidebar", { skip: process.env.RUN_BROWSER_TESTS !== "1" }
       await other.waitForFunction(() => document.querySelectorAll(".question-message").length === 2);
       let finish;
       const waiting = new Promise((resolve) => { finish = resolve; });
-      await context.route("**/ask", async (route) => { await waiting; await route.fulfill({ json: answer }).catch(() => {}); });
+      await context.route("**/ask/stream", async (route) => { await waiting; await fulfillStream(route).catch(() => {}); });
       await page.locator("#question").fill("Pending answer before deletion");
       await page.locator("#send").click();
       await other.waitForFunction(() => document.querySelectorAll(".question-message").length === 3);

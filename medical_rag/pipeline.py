@@ -3,8 +3,9 @@ from __future__ import annotations
 import itertools
 import time
 from collections.abc import Iterator
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from medical_rag.chunking import chunk_pages
 from medical_rag.config import Settings
@@ -28,7 +29,14 @@ from medical_rag.ingestion import (
 from medical_rag.llm import SAFETY_NOTICE, Generator, make_generator
 from medical_rag.relevance import expand_query_for_retrieval, filter_results_for_question
 from medical_rag.reranker import Reranker, make_reranker
-from medical_rag.types import Chunk, IngestionReport, RagAnswer
+from medical_rag.types import (
+    AnswerComplete,
+    AnswerEvent,
+    Chunk,
+    IngestionReport,
+    RagAnswer,
+    SearchResult,
+)
 from medical_rag.vector_store import (
     IngestStats,
     VectorStoreBackend,
@@ -36,6 +44,25 @@ from medical_rag.vector_store import (
     load_vector_store,
     vector_store_exists,
 )
+
+
+@dataclass(frozen=True)
+class _Retrieval:
+    """Everything retrieval established about a question, before any text is generated.
+
+    Shared by the blocking and streaming paths so they cannot drift apart. `timings` is
+    filled in further as generation proceeds, so it stays mutable.
+    """
+
+    question: str
+    mode: str
+    results: list[SearchResult]
+    scope: LibraryFilters
+    catalog_revision: str
+    disagreements: list[dict[str, Any]]
+    retrieval_mode: str
+    started: float
+    timings: dict[str, float] = field(default_factory=dict)
 
 
 class StrokeRAG:
@@ -287,6 +314,51 @@ class StrokeRAG:
         answer_mode: str | None = None,
         library_filters: LibraryFilters | dict | None = None,
     ) -> RagAnswer:
+        retrieval = self._retrieve(question, top_k, filters, answer_mode, library_filters)
+        generation_started = time.perf_counter()
+        answer = self.generator.generate(
+            retrieval.question, retrieval.results, answer_mode=retrieval.mode
+        )
+        retrieval.timings["generation_seconds"] = round(
+            time.perf_counter() - generation_started, 4
+        )
+        return self._compose_answer(retrieval, answer)
+
+    def ask_stream(
+        self,
+        question: str,
+        top_k: int | None = None,
+        filters: dict[str, str] | None = None,
+        answer_mode: str | None = None,
+        library_filters: LibraryFilters | dict | None = None,
+    ) -> Iterator[AnswerEvent]:
+        """Answer a question, emitting the text as the backend produces it.
+
+        Yields each piece of generated text, then one AnswerComplete holding the same
+        payload ask() returns. Citations are resolved against the finished text, so they
+        can only arrive with that final event.
+        """
+        retrieval = self._retrieve(question, top_k, filters, answer_mode, library_filters)
+        generation_started = time.perf_counter()
+        answer = ""
+        for piece in self.generator.stream(
+            retrieval.question, retrieval.results, answer_mode=retrieval.mode
+        ):
+            answer = piece.text if piece.replaces_previous else answer + piece.text
+            yield piece
+        retrieval.timings["generation_seconds"] = round(
+            time.perf_counter() - generation_started, 4
+        )
+        yield AnswerComplete(self._compose_answer(retrieval, answer.strip()))
+
+    def _retrieve(
+        self,
+        question: str,
+        top_k: int | None = None,
+        filters: dict[str, str] | None = None,
+        answer_mode: str | None = None,
+        library_filters: LibraryFilters | dict | None = None,
+    ) -> _Retrieval:
         started = time.perf_counter()
         timings: dict[str, float] = {}
         question = question.strip()
@@ -327,30 +399,42 @@ class StrokeRAG:
                 "curated_conflicts": [item for item in disagreements if result.chunk.metadata.get("source_id") in (item["source_id"], item["with_source"])]})) for result in results]
         timings["reranking_seconds"] = round(time.perf_counter() - rerank_started, 4)
 
-        generation_started = time.perf_counter()
-        answer = self.generator.generate(question, results, answer_mode=mode)
-        timings["generation_seconds"] = round(time.perf_counter() - generation_started, 4)
+        return _Retrieval(
+            question=question,
+            mode=mode,
+            results=results,
+            scope=scope,
+            catalog_revision=catalog_revision,
+            disagreements=disagreements,
+            retrieval_mode=store.retrieval_mode,
+            started=started,
+            timings=timings,
+        )
+
+    def _compose_answer(self, retrieval: _Retrieval, answer: str) -> RagAnswer:
+        results = retrieval.results
+        timings = retrieval.timings
         evidence = [make_citation(result, citation_id, self.settings.corpus_dir) for citation_id, result in enumerate(results, 1)]
         citations, retrieved_evidence, citation_validation = partition_evidence(answer, evidence)
 
-        timings["total_seconds"] = round(time.perf_counter() - started, 4)
+        timings["total_seconds"] = round(time.perf_counter() - retrieval.started, 4)
 
         return RagAnswer(
-            question=question,
+            question=retrieval.question,
             answer=answer,
             citations=citations,
             retrieval_model=self.embedding_model.name,
             generation_model=self.generator.model_name,
-            answer_mode=mode,
+            answer_mode=retrieval.mode,
             safety_notice=SAFETY_NOTICE,
-            retrieval_mode=store.retrieval_mode,
+            retrieval_mode=retrieval.retrieval_mode,
             fallback_embedding=self._fallback_embedding,
             timings=timings,
             retrieved_evidence=retrieved_evidence,
             citation_validation=citation_validation,
-            library_scope={**scope.model_dump(), "catalog_revision": catalog_revision, "inactive_excluded": not scope.include_inactive,
+            library_scope={**retrieval.scope.model_dump(), "catalog_revision": retrieval.catalog_revision, "inactive_excluded": not retrieval.scope.include_inactive,
                 "unreviewed_sources_retrieved": len({result.chunk.metadata.get("source_id") for result in results if result.chunk.metadata.get("status", "unreviewed") == "unreviewed"})},
-            evidence_conflicts=disagreements,
+            evidence_conflicts=retrieval.disagreements,
         )
 
     def library(self) -> dict:

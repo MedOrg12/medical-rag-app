@@ -12,23 +12,28 @@ window.EvidenceUI = (() => {
       : [first, last];
   });
 
-  function inline(text, citations, prefix) {
+  function inline(text, citations, prefix, pending = false) {
     return esc(text).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
       .replace(/\[(\d+(?:\s*-\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*-\s*\d+)?)*)\]/g, (_, group) => idsIn(group).map((id) => {
         if (!citations.some((citation) => citation.id === id)) {
-          return `<span class="citation-invalid" title="This source number was not provided">[${id}]</span>`;
+          // While an answer streams in, its sources have not been sent yet; an unknown
+          // number is not yet known to be wrong, so it must not be flagged as invalid.
+          return pending
+            ? `<span class="citation-pending">[${id}]</span>`
+            : `<span class="citation-invalid" title="This source number was not provided">[${id}]</span>`;
         }
         return `<button type="button" class="citation-link citation" data-source="${prefix}-${id}" aria-label="Read source ${id}" title="Read source ${id}">[${id}]</button>`;
       }).join(" "));
   }
 
-  function answer(text, citations, prefix) {
+  // options.pending renders not-yet-delivered source numbers as plain markers.
+  function answer(text, citations, prefix, options = {}) {
     const blocks = [];
     let paragraph = [];
     let list = [];
     let listType = "";
     let listStart = 1;
-    const render = (value) => inline(value, citations, prefix);
+    const render = (value) => inline(value, citations, prefix, Boolean(options.pending));
     const flushParagraph = () => {
       if (paragraph.length) blocks.push(`<p>${render(paragraph.join(" "))}</p>`);
       paragraph = [];

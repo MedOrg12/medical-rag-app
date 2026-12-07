@@ -1,19 +1,86 @@
 :root {
   color-scheme: light;
+  --bg: #fff;
   --ink: #242929;
+  --ink-soft: #424b44;
   --muted: #626a6a;
+  --muted-soft: #747c76;
   --accent: #176e62;
   --accent-hover: #0b5148;
+  --accent-focus: #298d7c;
+  --on-accent: #fff;
+  --accent-soft-bg: #e8efe9;
+  --accent-soft-bg-hover: #dde8df;
+  --accent-soft-line: #dbe3dd;
+  --accent-soft-ink: #235b4e;
   --line: #dce2e0;
   --soft: #f4f7f5;
   --warning: #8b3934;
+  --warning-bg: #f3e5df;
+  --notice-line: #b98437;
+  --notice-bg: #fff9ef;
+  --surface: #f6f7f5;
+  --surface-line: #e6e9e5;
+  --surface-hover: #e9ede8;
+  --row-hover: #ecefea;
+  --row-active: #e2e9e1;
+  --input-bg: #fff;
+  --input-line: #a4b7ac;
+  --placeholder: #707979;
+  --composer-line: #b6c5bf;
+  --composer-shadow: #273e3210;
+  --composer-focus-shadow: #176e6212;
+  --panel-shadow: #16241a15;
+  --backdrop: #18251b55;
+  --indicator: #71917b;
+}
+
+/* Dark mode is opt-in through data-theme, which the inline script in index.html sets from
+   the saved choice or the system setting. Keying off the attribute rather than the media
+   query alone keeps the developer workbench, which shares evidence.css but has no toggle,
+   on its own light palette. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101413;
+  --ink: #e7ecea;
+  --ink-soft: #cdd6d2;
+  --muted: #9aa5a1;
+  --muted-soft: #8b958f;
+  --accent: #5cbfab;
+  --accent-hover: #7bd4c1;
+  --accent-focus: #5cbfab;
+  --on-accent: #0d1413;
+  --accent-soft-bg: #1c2b27;
+  --accent-soft-bg-hover: #233530;
+  --accent-soft-line: #2d3d39;
+  --accent-soft-ink: #a8ddd0;
+  --line: #2a3331;
+  --soft: #1a201f;
+  --warning: #f0938a;
+  --warning-bg: #3a2320;
+  --notice-line: #c99a4e;
+  --notice-bg: #2a2317;
+  --surface: #161b1a;
+  --surface-line: #232b29;
+  --surface-hover: #202726;
+  --row-hover: #1e2524;
+  --row-active: #263230;
+  --input-bg: #0c100f;
+  --input-line: #44524d;
+  --placeholder: #8a9490;
+  --composer-line: #39443f;
+  --composer-shadow: #00000059;
+  --composer-focus-shadow: #5cbfab26;
+  --panel-shadow: #00000066;
+  --backdrop: #060a09a6;
+  --indicator: #5cbfab;
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {
   margin: 0;
-  background: #fff;
+  background: var(--bg);
   color: var(--ink);
   font: 17px/1.65 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   letter-spacing: 0;
@@ -22,7 +89,7 @@ button, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .45; }
 button, a, textarea, summary { -webkit-tap-highlight-color: transparent; }
-:focus-visible { outline: 3px solid #298d7c; outline-offset: 4px; }
+:focus-visible { outline: 3px solid var(--accent-focus); outline-offset: 4px; }
 svg { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 h1, h2, p { margin: 0; }
 .topbar {
@@ -74,15 +141,15 @@ h1 { font-size: 32px; font-weight: 600; line-height: 1.3; overflow-wrap: anywher
 }
 .suggestions button:hover { color: var(--accent); }
 .suggestions svg { color: var(--accent); width: 18px; height: 18px; }
-.composer-area { margin-top: auto; padding: 20px 0 24px; background: #fff; }
+.composer-area { margin-top: auto; padding: 20px 0 24px; background: var(--bg); }
 .composer {
   padding: 16px 18px 12px;
-  border: 1px solid #b6c5bf;
+  border: 1px solid var(--composer-line);
   border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 3px 12px #273e3210;
+  background: var(--bg);
+  box-shadow: 0 3px 12px var(--composer-shadow);
 }
-.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px #176e6212; }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--composer-focus-shadow); }
 textarea {
   width: 100%;
   min-height: 66px;
@@ -95,16 +162,16 @@ textarea {
   resize: none;
   line-height: 1.65;
 }
-textarea::placeholder { color: #707979; opacity: 1; }
+textarea::placeholder { color: var(--placeholder); opacity: 1; }
 textarea:focus-visible { outline: none; }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
 .composer-status { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .icon-button { width: 44px; height: 44px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; }
-.send { background: var(--accent); color: white; }
+.send { background: var(--accent); color: var(--on-accent); }
 .send:hover { background: var(--accent-hover); }
 .education-note { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 14px; text-align: center; }
 .footer { min-height: 65px; padding: 18px 24px; border-top: 1px solid var(--line); color: var(--warning); font-size: 13px; text-align: center; line-height: 1.7; }
-.availability { margin-top: 24px; border-left: 3px solid #b98437; background: #fff9ef; padding: 14px 18px; font-size: 15px; }
+.availability { margin-top: 24px; border-left: 3px solid var(--notice-line); background: var(--notice-bg); padding: 14px 18px; font-size: 15px; }
 .availability .quiet-button { padding-left: 0; }
 .messages { padding: 34px 0 8px; }
 .question-message { margin: 0 0 28px auto; width: fit-content; max-width: 90%; border-radius: 8px; padding: 13px 18px; background: var(--soft); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -128,17 +195,28 @@ textarea:focus-visible { outline: none; }
 .sources summary::-webkit-details-marker { display: none; }
 .sources summary:hover { color: var(--accent); }
 .sources .chevron { width: 16px; height: 16px; transition: transform .15s; }
-.sources[open] .chevron { transform: rotate(180deg); }
+/* Scoped to the element's own summary so an open "Sources" dropdown does not
+   flip the chevrons of the source types nested inside it. */
+.sources[open] > summary .chevron { transform: rotate(180deg); }
+/* The source types nested inside the "Sources" dropdown. */
+.source-types { margin-top: 4px; padding-left: 14px; border-left: 1px solid var(--line); }
+.source-type > summary { font-weight: 550; }
+.source-type + .source-type { border-top: 1px solid var(--line); }
+.source-type .source-list { margin-bottom: 8px; }
 .source-list { list-style: none; padding: 0; margin: 8px 0 0; border-top: 1px solid var(--line); }
 .source-list li { border-bottom: 1px solid var(--line); padding: 16px 0; scroll-margin-top: 24px; }
 .source-title { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
 .source-page { display: block; margin-top: 3px; color: var(--muted); }
 .source-excerpt { margin-top: 8px; font-size: 14px; line-height: 1.65; color: var(--muted); overflow-wrap: anywhere; }
 .source-list li:focus { outline: 2px solid var(--accent); outline-offset: 5px; }
-.answer-note { margin-top: 18px; padding-left: 12px; border-left: 2px solid #b98437; color: var(--muted); font-size: 14px; }
+.answer-note { margin-top: 18px; padding-left: 12px; border-left: 2px solid var(--notice-line); color: var(--muted); font-size: 14px; }
 .pending { color: var(--muted); display: flex; align-items: center; gap: 12px; font-size: 15px; }
 .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; flex-shrink: 0; }
 .error-message { color: var(--warning); }
+/* Caret on the last line of an answer that is still arriving. The reduced-motion rule
+   below stops the blink; the caret itself stays as the "still writing" cue. */
+.answer-body.streaming > :last-child::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 3px; background: var(--accent); vertical-align: text-bottom; animation: caret 1.1s step-end infinite; }
+@keyframes caret { 50% { opacity: 0; } }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; transition: none !important; } }
@@ -172,8 +250,8 @@ body { overflow: hidden; }
   display: flex;
   flex-direction: column;
   padding: 20px 14px 0;
-  background: #f6f7f5;
-  border-right: 1px solid #e6e9e5;
+  background: var(--surface);
+  border-right: 1px solid var(--surface-line);
   transition: transform .2s ease;
   /* Short screens (phones in landscape) scroll the sidebar so the account control stays reachable. */
   overflow-y: auto;
@@ -182,7 +260,7 @@ body { overflow: hidden; }
 .sidebar-heading .brand { gap: 8px; font-size: 14px; white-space: nowrap; }
 .sidebar-heading .brand-icon { width: 23px; height: 23px; }
 .sidebar-control { background: transparent; color: var(--muted); border-radius: 9px; }
-.sidebar-control:hover { background: #e9ede8; color: var(--ink); }
+.sidebar-control:hover { background: var(--surface-hover); color: var(--ink); }
 .new-chat-button {
   display: flex;
   align-items: center;
@@ -190,36 +268,36 @@ body { overflow: hidden; }
   width: 100%;
   min-height: 46px;
   padding: 10px 14px;
-  border: 1px solid #dbe3dd;
+  border: 1px solid var(--accent-soft-line);
   border-radius: 10px;
-  background: #e8efe9;
-  color: #235b4e;
+  background: var(--accent-soft-bg);
+  color: var(--accent-soft-ink);
   font-size: 14px;
   font-weight: 600;
   text-align: left;
 }
-.new-chat-button:hover { background: #dde8df; }
-.history-search { display: flex; align-items: center; gap: 9px; padding: 8px 12px; margin: 16px 0 8px; color: #7a827c; border: 1px solid transparent; border-radius: 8px; }
-.history-search:focus-within { background: white; border-color: #a4b7ac; }
+.new-chat-button:hover { background: var(--accent-soft-bg-hover); }
+.history-search { display: flex; align-items: center; gap: 9px; padding: 8px 12px; margin: 16px 0 8px; color: var(--muted-soft); border: 1px solid transparent; border-radius: 8px; }
+.history-search:focus-within { background: var(--input-bg); border-color: var(--input-line); }
 .history-search svg { width: 17px; height: 17px; }
 .history-search input { width: 100%; min-width: 0; padding: 3px 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
 .chat-history { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 0 2px 20px; }
-.history-group-title { padding: 22px 12px 8px; color: #747c76; font-size: 11px; font-weight: 600; letter-spacing: .035em; }
+.history-group-title { padding: 22px 12px 8px; color: var(--muted-soft); font-size: 11px; font-weight: 600; letter-spacing: .035em; }
 .history-list { list-style: none; padding: 0; margin: 0; }
 .history-row { position: relative; display: flex; align-items: center; margin-bottom: 3px; border-radius: 8px; }
-.history-row:hover { background: #ecefea; }
-.history-row.active { background: #e2e9e1; }
-.history-chat { flex: 1; min-width: 0; min-height: 44px; padding: 10px 42px 10px 12px; border: 0; background: transparent; border-radius: 8px; color: #424b44; font-size: 13px; text-align: left; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.history-row.active .history-chat { color: #244e3d; font-weight: 550; }
-.history-delete { position: absolute; right: 2px; width: 36px; height: 36px; background: transparent; color: #727c74; opacity: 0; }
+.history-row:hover { background: var(--row-hover); }
+.history-row.active { background: var(--row-active); }
+.history-chat { flex: 1; min-width: 0; min-height: 44px; padding: 10px 42px 10px 12px; border: 0; background: transparent; border-radius: 8px; color: var(--ink-soft); font-size: 13px; text-align: left; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.history-row.active .history-chat { color: var(--accent-soft-ink); font-weight: 550; }
+.history-delete { position: absolute; right: 2px; width: 36px; height: 36px; background: transparent; color: var(--muted-soft); opacity: 0; }
 .history-delete svg { width: 15px; height: 15px; }
 .history-row:hover .history-delete, .history-row:focus-within .history-delete { opacity: 1; }
-.history-delete:hover { color: var(--warning); background: #f3e5df; }
-.history-empty { padding: 28px 12px; color: #747c76; font-size: 13px; line-height: 1.8; }
-.sidebar-footer { display: flex; align-items: flex-start; gap: 9px; border-top: 1px solid #e0e5de; padding: 18px 10px 22px; font-size: 12px; line-height: 1.6; color: #5c685e; }
+.history-delete:hover { color: var(--warning); background: var(--warning-bg); }
+.history-empty { padding: 28px 12px; color: var(--muted-soft); font-size: 13px; line-height: 1.8; }
+.sidebar-footer { display: flex; align-items: flex-start; gap: 9px; border-top: 1px solid var(--surface-line); padding: 18px 10px 22px; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .sidebar-footer p:first-child { font-weight: 550; }
-#history-notice { max-width: 210px; margin-top: 3px; font-size: 11px; color: #7b847d; }
-.local-indicator { flex-shrink: 0; width: 7px; height: 7px; margin-top: 6px; background: #71917b; border-radius: 50%; }
+#history-notice { max-width: 210px; margin-top: 3px; font-size: 11px; color: var(--muted-soft); }
+.local-indicator { flex-shrink: 0; width: 7px; height: 7px; margin-top: 6px; background: var(--indicator); border-radius: 50%; }
 .sidebar-account { border-top: 1px solid #e0e5de; padding: 12px 4px max(16px, env(safe-area-inset-bottom)); }
 .sidebar-sign-in { width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid #dbe3dd; border-radius: 10px; background: #fff; color: var(--ink); font-size: 14px; font-weight: 600; }
 .sidebar-sign-in:hover { background: #ecefea; }
@@ -234,7 +312,7 @@ body { overflow: hidden; }
 .workspace { height: 100dvh; overflow-y: auto; margin-left: var(--sidebar-width); transition: margin-left .2s ease; }
 .topbar { min-height: 76px; padding: 14px 24px; justify-content: flex-start; gap: 12px; border: 0; }
 .conversation-title { min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
-.workspace-label { margin-left: auto; font-size: 12px; color: #88918a; white-space: nowrap; }
+.workspace-label { margin-left: auto; font-size: 12px; color: var(--muted-soft); white-space: nowrap; }
 main { min-height: calc(100dvh - 141px); }
 .welcome { padding-top: clamp(48px, 10vh, 110px); }
 .composer-area { position: sticky; bottom: 0; z-index: 2; margin-top: auto; }
@@ -242,14 +320,21 @@ main { min-height: calc(100dvh - 141px); }
 .question-message { border-radius: 18px 18px 4px 18px; }
 .sidebar-collapsed .chat-sidebar { transform: translateX(-100%); }
 .sidebar-collapsed .workspace { margin-left: 0; }
-.sidebar-backdrop { position: fixed; inset: 0; z-index: 20; background: #18251b55; }
+/* While the sidebar is open its own control closes it, so the topbar copy stays hidden. */
+.sidebar-open #toggle-sidebar { display: none; }
+.sidebar-backdrop { position: fixed; inset: 0; z-index: 20; background: var(--backdrop); }
+/* The button shows the mode it switches to: a moon while light, a sun while dark. */
+:root[data-theme="dark"] .theme-icon-dark, :root:not([data-theme="dark"]) .theme-icon-light { display: none; }
+#toggle-theme svg { width: 19px; height: 19px; }
 @media (hover: none) { .history-delete { opacity: 1; } }
 @media (max-width: 800px) {
-  .chat-sidebar { width: min(300px, 88vw); transform: translateX(-100%); box-shadow: 10px 0 40px #16241a15; }
+  .chat-sidebar { width: min(300px, 88vw); transform: translateX(-100%); box-shadow: 10px 0 40px var(--panel-shadow); }
   .sidebar-open .chat-sidebar { transform: translateX(0); }
   .workspace { margin-left: 0; }
   .topbar { padding: 10px 16px; min-height: 68px; }
+  /* The label carries the margin that pushes the topbar's right-hand controls over. */
   .workspace-label { display: none; }
+  #toggle-theme { margin-left: auto; }
   .conversation-title { max-width: calc(100% - 56px); }
   main { min-height: calc(100dvh - 133px); }
   .history-delete { opacity: 1; }

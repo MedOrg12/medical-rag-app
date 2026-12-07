@@ -8,12 +8,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 from medical_rag.config import Settings
 from medical_rag.logging_config import describe_exception
 from medical_rag.relevance import is_diet_query
-from medical_rag.types import SearchResult
+from medical_rag.types import AnswerPiece, SearchResult
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +113,17 @@ class Generator(ABC):
     ) -> str:
         raise NotImplementedError
 
+    def stream(
+        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
+    ) -> Iterator[AnswerPiece]:
+        """Yield the answer as it is produced.
+
+        The default emits the finished answer as a single piece, which keeps backends that
+        cannot stream (extractive, and any provider without a streaming API) usable through
+        the streaming endpoint without a separate code path for callers.
+        """
+        yield AnswerPiece(self.generate(question, results, answer_mode=answer_mode))
+
 
 @dataclass
 class ExtractiveGenerator(Generator):
@@ -159,16 +172,13 @@ class OllamaGenerator(Generator):
     temperature: float = 0.1
     timeout_seconds: float = 20.0
 
-    def generate(
-        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
-    ) -> str:
-        if not results:
-            return _no_evidence_answer(answer_mode)
-
+    def _chat_request(
+        self, question: str, results: list[SearchResult], answer_mode: str, stream: bool
+    ) -> urllib.request.Request:
         payload = json.dumps(
             {
                 "model": self.model_name,
-                "stream": False,
+                "stream": stream,
                 "messages": [
                     {"role": "system", "content": _system_prompt(answer_mode)},
                     {"role": "user", "content": _user_prompt(question, results, answer_mode)},
@@ -176,12 +186,20 @@ class OllamaGenerator(Generator):
                 "options": {"temperature": self.temperature},
             }
         ).encode("utf-8")
-        request = urllib.request.Request(
+        return urllib.request.Request(
             f"{self.base_url.rstrip('/')}/api/chat",
             data=payload,
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+
+    def generate(
+        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
+    ) -> str:
+        if not results:
+            return _no_evidence_answer(answer_mode)
+
+        request = self._chat_request(question, results, answer_mode, stream=False)
 
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
@@ -195,6 +213,42 @@ class OllamaGenerator(Generator):
         if not content:
             raise RuntimeError("Ollama chat response did not include message.content")
         return content.strip()
+
+    def stream(
+        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
+    ) -> Iterator[AnswerPiece]:
+        if not results:
+            yield AnswerPiece(_no_evidence_answer(answer_mode))
+            return
+
+        request = self._chat_request(question, results, answer_mode, stream=True)
+        started = False
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                # Ollama streams newline-delimited JSON objects rather than SSE frames.
+                for line in response:
+                    chunk = line.decode("utf-8").strip()
+                    if not chunk:
+                        continue
+                    try:
+                        data = json.loads(chunk)
+                    except json.JSONDecodeError:
+                        continue
+                    if error := data.get("error"):
+                        raise RuntimeError(f"Ollama reported an error: {error}")
+                    piece = (data.get("message") or {}).get("content") or ""
+                    # Providers often lead with a newline; it would show as a blank first line.
+                    if not started:
+                        piece = piece.lstrip()
+                    if piece:
+                        started = True
+                        yield AnswerPiece(piece)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(
+                f"Could not generate with Ollama at {self.base_url}: {_network_error_detail(exc)}"
+            ) from exc
+        if not started:
+            raise RuntimeError("Ollama chat stream did not include any message content")
 
 
 @dataclass
@@ -212,19 +266,18 @@ class ApiGenerator(Generator):
     def model_name(self) -> str:
         return f"api:{self.model}"
 
-    def generate(
-        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
-    ) -> str:
-        if not results:
-            return _no_evidence_answer(answer_mode)
-
-        payload_data = {
+    def _chat_request(
+        self, question: str, results: list[SearchResult], answer_mode: str, stream: bool
+    ) -> urllib.request.Request:
+        payload_data: dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": _system_prompt(answer_mode)},
                 {"role": "user", "content": _user_prompt(question, results, answer_mode)},
             ],
         }
+        if stream:
+            payload_data["stream"] = True
         openai_host = _is_openai_host(self.base_url)
         reasoning_effort = _reasoning_effort(
             base_url=self.base_url,
@@ -242,7 +295,7 @@ class ApiGenerator(Generator):
             payload_data[token_field] = self.max_output_tokens
 
         payload = json.dumps(payload_data).encode("utf-8")
-        request = urllib.request.Request(
+        return urllib.request.Request(
             f"{self.base_url.rstrip('/')}/chat/completions",
             data=payload,
             headers={
@@ -252,7 +305,15 @@ class ApiGenerator(Generator):
             method="POST",
         )
 
-        data = self._send_request(request)
+    def generate(
+        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
+    ) -> str:
+        if not results:
+            return _no_evidence_answer(answer_mode)
+
+        data = self._send_request(
+            self._chat_request(question, results, answer_mode, stream=False)
+        )
 
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
@@ -298,6 +359,58 @@ class ApiGenerator(Generator):
                 ) from exc
         raise RuntimeError("Could not get API chat completion response from provider")
 
+    def _open_stream(self, request: urllib.request.Request) -> Any:
+        # Non-2xx replies raise before any body is read, so a retry here cannot duplicate
+        # text the caller has already streamed out.
+        attempts = max(0, self.max_retries) + 1
+        for attempt in range(attempts):
+            try:
+                return urllib.request.urlopen(request, timeout=self.timeout_seconds)
+            except urllib.error.HTTPError as exc:
+                if _should_retry_http(exc, attempt, attempts):
+                    logger.warning(
+                        "API chat stream returned HTTP %s; retrying (attempt %d/%d)",
+                        exc.code,
+                        attempt + 1,
+                        attempts,
+                    )
+                    _sleep_before_retry(exc, attempt)
+                    continue
+                raise RuntimeError(_api_error_message("chat completion", exc)) from exc
+            except (urllib.error.URLError, TimeoutError) as exc:
+                raise RuntimeError(
+                    f"Could not generate with API provider at {self.base_url}: "
+                    f"{_network_error_detail(exc)}"
+                ) from exc
+        raise RuntimeError("Could not open an API chat completion stream from provider")
+
+    def stream(
+        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
+    ) -> Iterator[AnswerPiece]:
+        if not results:
+            yield AnswerPiece(_no_evidence_answer(answer_mode))
+            return
+
+        request = self._chat_request(question, results, answer_mode, stream=True)
+        started = False
+        try:
+            with self._open_stream(request) as response:
+                for line in response:
+                    piece = _sse_delta(line)
+                    # Providers often lead with a newline, which would render as a blank line.
+                    if not started:
+                        piece = piece.lstrip()
+                    if piece:
+                        started = True
+                        yield AnswerPiece(piece)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(
+                f"Could not generate with API provider at {self.base_url}: "
+                f"{_network_error_detail(exc)}"
+            ) from exc
+        if not started:
+            raise RuntimeError("API chat completion stream did not include any content")
+
 
 @dataclass
 class FallbackGenerator(Generator):
@@ -319,12 +432,43 @@ class FallbackGenerator(Generator):
                 self.primary.model_name,
                 describe_exception(exc),
             )
-            fallback_answer = self.fallback.generate(question, results, answer_mode=answer_mode)
-            return (
-                fallback_answer
-                + "\n\nGeneration backend was unavailable, so this answer uses extractive retrieval."
-                + f"\nBackend error: {exc}"
+            return self._fallback_answer(question, results, answer_mode, exc)
+
+    def stream(
+        self, question: str, results: list[SearchResult], answer_mode: str = "patient"
+    ) -> Iterator[AnswerPiece]:
+        emitted = False
+        try:
+            for piece in self.primary.stream(question, results, answer_mode=answer_mode):
+                emitted = True
+                yield piece
+        except RuntimeError as exc:
+            logger.warning(
+                "Generation backend %s failed%s; falling back to extractive answer: %s",
+                self.primary.model_name,
+                " mid-answer" if emitted else "",
+                describe_exception(exc),
             )
+            # Replace rather than append: half of a cut-off answer followed by the
+            # extractive one reads as a single garbled answer.
+            yield AnswerPiece(
+                self._fallback_answer(question, results, answer_mode, exc),
+                replaces_previous=emitted,
+            )
+
+    def _fallback_answer(
+        self,
+        question: str,
+        results: list[SearchResult],
+        answer_mode: str,
+        exc: RuntimeError,
+    ) -> str:
+        fallback_answer = self.fallback.generate(question, results, answer_mode=answer_mode)
+        return (
+            fallback_answer
+            + "\n\nGeneration backend was unavailable, so this answer uses extractive retrieval."
+            + f"\nBackend error: {exc}"
+        )
 
 
 def make_generator(settings: Settings) -> Generator:
@@ -358,6 +502,29 @@ def make_generator(settings: Settings) -> Generator:
             fallback=extractive,
         )
     raise ValueError(f"Unsupported generation backend: {settings.generation_backend}")
+
+
+def _sse_delta(line: bytes) -> str:
+    """Return the content delta carried by one SSE line of a chat completion stream.
+
+    Anything that is not a content-bearing data line - comments, the [DONE] sentinel,
+    keepalives, role-only first deltas - yields an empty string.
+    """
+    text = line.decode("utf-8", errors="replace").strip()
+    if not text.startswith("data:"):
+        return ""
+    data = text[len("data:") :].strip()
+    if not data or data == "[DONE]":
+        return ""
+    try:
+        parsed = json.loads(data)
+    except json.JSONDecodeError:
+        return ""
+    choices = parsed.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return ""
+    content = (choices[0].get("delta") or {}).get("content")
+    return str(content) if content else ""
 
 
 def _system_prompt(answer_mode: str) -> str:

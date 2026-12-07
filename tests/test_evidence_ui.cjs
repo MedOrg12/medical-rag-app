@@ -23,6 +23,19 @@ test("citation groups expand and unavailable references are not linked", () => {
   assert.doesNotMatch(html, /data-source="query-evidence-3"/);
 });
 
+test("a streaming answer shows undelivered source numbers as pending, not invalid", () => {
+  // Sources arrive with the final event, so mid-stream numbers are not yet known to be wrong.
+  const streaming = ui.answer("A finding [1] [2].", [], "query-evidence", { pending: true });
+  assert.match(streaming, /citation-pending[^>]*>\[1\]/);
+  assert.match(streaming, /citation-pending[^>]*>\[2\]/);
+  assert.doesNotMatch(streaming, /citation-invalid/);
+  // Once the answer is complete the same text flags the number that was never provided.
+  const complete = ui.answer("A finding [1] [2].", citations, "query-evidence");
+  assert.match(complete, /citation-invalid[^>]*>\[1\]/);
+  assert.match(complete, /data-source="query-evidence-2"/);
+  assert.doesNotMatch(complete, /citation-pending/);
+});
+
 test("full evidence contains bibliography, section, page range, and original PDF link", () => {
   const html = ui.sources(citations, "query-evidence");
   assert.match(html, /Example society · 2025 · PDF pages 3-4/);
