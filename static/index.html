@@ -7,6 +7,7 @@
     <title>Stroke Companion</title>
     <link rel="stylesheet" href="/static/patient.css" />
     <link rel="stylesheet" href="/static/evidence.css" />
+    <script src="/static/auth.js" defer></script>
     <script src="/static/evidence.js" defer></script>
     <script src="/static/patient.js" defer></script>
   </head>
@@ -16,10 +17,14 @@
         <svg class="brand-icon" aria-hidden="true"><use href="/static/icons.svg#heart-pulse"></use></svg>
         <span>Stroke Companion</span>
       </a>
-      <button id="new-session" class="quiet-button" type="button" aria-label="Start fresh" title="Start fresh">
-        <svg aria-hidden="true"><use href="/static/icons.svg#plus"></use></svg>
-        <span>Start fresh</span>
-      </button>
+      <div class="topbar-actions">
+        <button id="new-session" class="quiet-button" type="button" aria-label="Start fresh" title="Start fresh">
+          <svg aria-hidden="true"><use href="/static/icons.svg#plus"></use></svg>
+          <span>Start fresh</span>
+        </button>
+        <button id="sign-in" class="quiet-button" type="button" hidden>Sign in</button>
+        <div id="user-button" hidden></div>
+      </div>
     </header>
 
     <main id="main">
