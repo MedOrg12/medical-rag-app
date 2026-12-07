@@ -42,6 +42,8 @@ Sign-in uses [Clerk](https://clerk.com). Access is split two ways:
 | Patient view (`/`), `/status`, `/ready`, `POST /ask` | Everyone |
 | Developer workbench (`/dev`) and its API: `/health`, `/sources`, `/library`, `/library/documents`, `/ingest`, `/ingest/status`, `/eval/questions`, `/eval/run` | Signed-in users whose Clerk **public metadata** contains `{"admin": true}` |
 
+The patient view also offers an optional sign-in: a "Sign in" button in the top bar, replaced by the Clerk account button once signed in. It changes nothing about what a visitor can do, and chat history stays in the browser. The button is hidden when the Clerk keys are missing or `RAG_AUTH_DISABLED` is set.
+
 Set the keys from the Clerk dashboard (API keys page) in `.env` at the repository root. `python app.py` and Docker Compose both read it:
 
 ```bash

@@ -11,6 +11,8 @@ const ui = {
   availability: document.querySelector("#availability"),
   availabilityMessage: document.querySelector("#availability-message"),
   checkStatus: document.querySelector("#check-status"),
+  signIn: document.querySelector("#sign-in"),
+  userButton: document.querySelector("#user-button"),
 };
 
 const HISTORY_KEY = "stroke-companion:thread:v1";
@@ -379,5 +381,34 @@ ui.messages.addEventListener("click", (event) => {
   source.scrollIntoView({ behavior: "smooth", block: "nearest" });
 });
 
+// Signing in is optional: asking never needs an account, so when sign-in is switched off,
+// not set up, or fails to load, the account control just stays hidden.
+async function setUpAccount() {
+  let clerk;
+  try {
+    ({ clerk } = await window.appAuth.load());
+  } catch {
+    return;
+  }
+  if (!clerk) return;
+  document.body.classList.add("has-account");
+  let mounted = false;
+  const render = () => {
+    const signedIn = Boolean(clerk.user);
+    ui.signIn.hidden = signedIn;
+    ui.userButton.hidden = !signedIn;
+    if (signedIn === mounted) return;
+    if (signedIn) clerk.mountUserButton(ui.userButton);
+    else clerk.unmountUserButton(ui.userButton);
+    mounted = signedIn;
+  };
+  ui.signIn.addEventListener("click", () => {
+    clerk.openSignIn({ forceRedirectUrl: location.href, signUpForceRedirectUrl: location.href });
+  });
+  clerk.addListener(render);
+  render();
+}
+
 renderThread();
 checkAvailability();
+setUpAccount();
