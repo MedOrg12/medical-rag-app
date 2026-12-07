@@ -51,8 +51,6 @@ h1, h2, p { margin: 0; }
   font-weight: 550;
 }
 .quiet-button:hover { background: var(--soft); color: var(--ink); }
-/* An id, because Clerk replaces the class list of the element it mounts into. */
-#user-button { display: flex; align-items: center; margin-left: 4px; }
 main { width: min(100% - 48px, 760px); min-height: calc(100svh - 145px); margin: 0 auto; display: flex; flex-direction: column; }
 .welcome { padding: 66px 0 40px; }
 .eyebrow { color: var(--accent); font-size: 14px; font-weight: 600; margin-bottom: 15px; }
@@ -220,6 +218,17 @@ body { overflow: hidden; }
 .sidebar-footer p:first-child { font-weight: 550; }
 #history-notice { max-width: 210px; margin-top: 3px; font-size: 11px; color: #7b847d; }
 .local-indicator { flex-shrink: 0; width: 7px; height: 7px; margin-top: 6px; background: #71917b; border-radius: 50%; }
+.sidebar-account { border-top: 1px solid #e0e5de; padding: 12px 4px max(16px, env(safe-area-inset-bottom)); }
+.sidebar-sign-in { width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid #dbe3dd; border-radius: 10px; background: #fff; color: var(--ink); font-size: 14px; font-weight: 600; }
+.sidebar-sign-in:hover { background: #ecefea; }
+/* An id, because Clerk replaces the class list of the element it mounts into. */
+#user-button { display: flex; width: 100%; }
+/* Clerk's public class names; avatar first, then the name, truncated to fit the sidebar. */
+#user-button .cl-rootBox, #user-button .cl-userButtonTrigger { width: 100%; }
+#user-button .cl-userButtonTrigger { justify-content: flex-start; padding: 6px 8px; border-radius: 10px; }
+#user-button .cl-userButtonTrigger:hover { background: #ecefea; }
+#user-button .cl-userButtonBox { flex-direction: row-reverse; gap: 10px; min-width: 0; }
+#user-button .cl-userButtonOuterIdentifier { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13px; text-align: left; }
 .workspace { height: 100dvh; overflow-y: auto; margin-left: var(--sidebar-width); transition: margin-left .2s ease; }
 .topbar { min-height: 76px; padding: 14px 24px; justify-content: flex-start; gap: 12px; border: 0; }
 .conversation-title { min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }

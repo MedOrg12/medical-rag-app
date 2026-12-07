@@ -11,6 +11,7 @@ const ui = {
   availability: document.querySelector("#availability"),
   availabilityMessage: document.querySelector("#availability-message"),
   checkStatus: document.querySelector("#check-status"),
+  account: document.querySelector("#sidebar-account"),
   signIn: document.querySelector("#sign-in"),
   userButton: document.querySelector("#user-button"),
 };
@@ -533,13 +534,14 @@ async function setUpAccount() {
     return;
   }
   if (!clerk) return;
+  ui.account.hidden = false;
   let mounted = false;
   const render = () => {
     const signedIn = Boolean(clerk.user);
     ui.signIn.hidden = signedIn;
     ui.userButton.hidden = !signedIn;
     if (signedIn === mounted) return;
-    if (signedIn) clerk.mountUserButton(ui.userButton);
+    if (signedIn) clerk.mountUserButton(ui.userButton, { showName: true });
     else clerk.unmountUserButton(ui.userButton);
     mounted = signedIn;
   };
@@ -586,7 +588,8 @@ document.addEventListener("keydown", (event) => {
     setSidebar(false);
     sidebarToggle.focus();
   } else if (event.key === "Tab") {
-    const buttons = [...sidebar.querySelectorAll("a, button, input")];
+    // Skip hidden controls, such as the sign-in button once signed in.
+    const buttons = [...sidebar.querySelectorAll("a, button, input")].filter((element) => !element.closest("[hidden]"));
     const first = buttons[0];
     const last = buttons.at(-1);
     if (event.shiftKey && document.activeElement === first) {
