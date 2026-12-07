@@ -33,6 +33,8 @@
   --panel-shadow: #16241a15;
   --backdrop: #18251b55;
   --indicator: #71917b;
+  --control-bg: #fff;
+  --control-bg-hover: #ecefea;
 }
 
 /* Dark mode is opt-in through data-theme, which the inline script in index.html sets from
@@ -74,6 +76,8 @@
   --panel-shadow: #00000066;
   --backdrop: #060a09a6;
   --indicator: #5cbfab;
+  --control-bg: #202726;
+  --control-bg-hover: #273130;
 }
 
 * { box-sizing: border-box; }
@@ -298,15 +302,15 @@ body { overflow: hidden; }
 .sidebar-footer p:first-child { font-weight: 550; }
 #history-notice { max-width: 210px; margin-top: 3px; font-size: 11px; color: var(--muted-soft); }
 .local-indicator { flex-shrink: 0; width: 7px; height: 7px; margin-top: 6px; background: var(--indicator); border-radius: 50%; }
-.sidebar-account { border-top: 1px solid #e0e5de; padding: 12px 4px max(16px, env(safe-area-inset-bottom)); }
-.sidebar-sign-in { width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid #dbe3dd; border-radius: 10px; background: #fff; color: var(--ink); font-size: 14px; font-weight: 600; }
-.sidebar-sign-in:hover { background: #ecefea; }
+.sidebar-account { border-top: 1px solid var(--surface-line); padding: 12px 4px max(16px, env(safe-area-inset-bottom)); }
+.sidebar-sign-in { width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid var(--accent-soft-line); border-radius: 10px; background: var(--control-bg); color: var(--ink); font-size: 14px; font-weight: 600; }
+.sidebar-sign-in:hover { background: var(--control-bg-hover); }
 /* An id, because Clerk replaces the class list of the element it mounts into. */
 #user-button { display: flex; width: 100%; }
 /* Clerk's public class names; avatar first, then the name, truncated to fit the sidebar. */
 #user-button .cl-rootBox, #user-button .cl-userButtonTrigger { width: 100%; }
 #user-button .cl-userButtonTrigger { justify-content: flex-start; padding: 6px 8px; border-radius: 10px; }
-#user-button .cl-userButtonTrigger:hover { background: #ecefea; }
+#user-button .cl-userButtonTrigger:hover { background: var(--row-hover); }
 #user-button .cl-userButtonBox { flex-direction: row-reverse; gap: 10px; min-width: 0; }
 #user-button .cl-userButtonOuterIdentifier { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13px; text-align: left; }
 .workspace { height: 100dvh; overflow-y: auto; margin-left: var(--sidebar-width); transition: margin-left .2s ease; }
