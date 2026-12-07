@@ -11,6 +11,9 @@ const ui = {
   availability: document.querySelector("#availability"),
   availabilityMessage: document.querySelector("#availability-message"),
   checkStatus: document.querySelector("#check-status"),
+  account: document.querySelector("#sidebar-account"),
+  signIn: document.querySelector("#sign-in"),
+  userButton: document.querySelector("#user-button"),
 };
 
 const LEGACY_HISTORY_KEY = "stroke-companion:thread:v1";
@@ -521,6 +524,34 @@ ui.messages.addEventListener("click", (event) => {
   source.scrollIntoView({ behavior: "smooth", block: "nearest" });
 });
 
+// Signing in is optional: asking never needs an account, so when sign-in is switched off,
+// not set up, or fails to load, the account control just stays hidden.
+async function setUpAccount() {
+  let clerk;
+  try {
+    ({ clerk } = await window.appAuth.load());
+  } catch {
+    return;
+  }
+  if (!clerk) return;
+  ui.account.hidden = false;
+  let mounted = false;
+  const render = () => {
+    const signedIn = Boolean(clerk.user);
+    ui.signIn.hidden = signedIn;
+    ui.userButton.hidden = !signedIn;
+    if (signedIn === mounted) return;
+    if (signedIn) clerk.mountUserButton(ui.userButton, { showName: true });
+    else clerk.unmountUserButton(ui.userButton);
+    mounted = signedIn;
+  };
+  ui.signIn.addEventListener("click", () => {
+    clerk.openSignIn({ forceRedirectUrl: location.href, signUpForceRedirectUrl: location.href });
+  });
+  clerk.addListener(render);
+  render();
+}
+
 const mobileSidebar = window.matchMedia("(max-width: 800px)");
 const sidebar = document.querySelector("#chat-sidebar");
 const workspace = document.querySelector("#workspace");
@@ -557,7 +588,8 @@ document.addEventListener("keydown", (event) => {
     setSidebar(false);
     sidebarToggle.focus();
   } else if (event.key === "Tab") {
-    const buttons = [...sidebar.querySelectorAll("a, button, input")];
+    // Skip hidden controls, such as the sign-in button once signed in.
+    const buttons = [...sidebar.querySelectorAll("a, button, input")].filter((element) => !element.closest("[hidden]"));
     const first = buttons[0];
     const last = buttons.at(-1);
     if (event.shiftKey && document.activeElement === first) {
@@ -569,3 +601,4 @@ document.addEventListener("keydown", (event) => {
 });
 setSidebar(sidebarOpen);
 initializeHistory().then(checkAvailability);
+setUpAccount();

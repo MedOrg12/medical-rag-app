@@ -12,6 +12,7 @@ This project follows Semantic Versioning for the application release number:
 
 ### Added
 
+- Optional sign-in on the patient view: a "Sign in" button at the bottom of the chat sidebar, replaced by the Clerk account button once signed in. Asking questions still needs no account, and chat history stays in the browser.
 - Clerk sign-in for the developer workbench. `/dev` and its API (`/health`, `/sources`, `/library`, `/library/documents`, `/ingest`, `/eval/*`) need a signed-in user with `"admin": true` in their Clerk public metadata; the patient view and `/ask` stay public. Configure with `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`.
 - Library metadata editor and API for document type, population/topic tags, jurisdiction, publication date, version, lifecycle status, replacement links, and contextual source disagreements; optimistic revisions and atomic cross-process writes protect edits.
 - Pre-retrieval curation filters for JSON vector/BM25 and Qdrant search, with superseded/withdrawn sources excluded by default and explicit clinician-only historical access.

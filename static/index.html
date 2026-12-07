@@ -7,6 +7,7 @@
     <title>Stroke Companion</title>
     <link rel="stylesheet" href="/static/patient.css" />
     <link rel="stylesheet" href="/static/evidence.css" />
+    <script src="/static/auth.js" defer></script>
     <script src="/static/evidence.js" defer></script>
     <script src="/static/patient.js" defer></script>
   </head>
@@ -33,6 +34,10 @@
       <div class="sidebar-footer">
         <span class="local-indicator" aria-hidden="true"></span>
         <div><p>Saved on this browser</p><p id="history-notice" role="status">Your conversations stay on this device.</p></div>
+      </div>
+      <div id="sidebar-account" class="sidebar-account" hidden>
+        <button id="sign-in" class="sidebar-sign-in" type="button" hidden>Sign in</button>
+        <div id="user-button" hidden></div>
       </div>
     </aside>
     <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
