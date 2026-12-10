@@ -10,6 +10,16 @@
     <script src="/static/auth.js" defer></script>
     <script src="/static/evidence.js" defer></script>
     <script src="/static/patient.js" defer></script>
+    <script>
+      // Runs before the body is painted so a dark-mode reader never sees a white flash.
+      // Deliberately not deferred, and duplicated in patient.js only as a helper it calls.
+      (() => {
+        let saved = null;
+        try { saved = localStorage.getItem("stroke-companion:theme"); } catch { /* Fall back to the system setting. */ }
+        const dark = saved === "dark" || (saved !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <aside id="chat-sidebar" class="chat-sidebar" aria-label="Chat history">
@@ -47,7 +57,10 @@
           <svg aria-hidden="true"><use href="/static/icons.svg#panel-left"></use></svg>
         </button>
         <span id="conversation-title" class="conversation-title">New chat</span>
-        <span class="workspace-label">Stroke Companion</span>
+        <button id="toggle-theme" class="icon-button sidebar-control" type="button" aria-pressed="false" aria-label="Switch to dark mode" title="Switch to dark mode">
+          <svg class="theme-icon-dark" aria-hidden="true"><use href="/static/icons.svg#moon"></use></svg>
+          <svg class="theme-icon-light" aria-hidden="true"><use href="/static/icons.svg#sun"></use></svg>
+        </button>
       </header>
 
       <main id="main">
@@ -106,6 +119,19 @@
       <footer class="footer">
         <p>Possible stroke symptoms? Call emergency services immediately.</p>
       </footer>
+
+      <!-- Floats over the workspace rather than sitting in the welcome column, and stays a child
+           of it so the mobile sidebar's inert handling covers the card too. -->
+      <aside id="welcome-card" class="welcome-card" aria-labelledby="welcome-card-title" hidden>
+        <svg class="welcome-card-icon" aria-hidden="true"><use href="/static/icons.svg#heart-pulse"></use></svg>
+        <div class="welcome-card-text">
+          <h2 id="welcome-card-title">A chatbot focused on stroke</h2>
+          <p>Answers are drawn from published stroke research and clinical guidance, and every one links to the numbered sources it used. Questions outside stroke care are beyond what it can answer.</p>
+        </div>
+        <button id="dismiss-welcome-card" class="welcome-card-dismiss" type="button" aria-label="Dismiss this introduction" title="Dismiss">
+          <svg aria-hidden="true"><use href="/static/icons.svg#x"></use></svg>
+        </button>
+      </aside>
     </div>
   </body>
 </html>

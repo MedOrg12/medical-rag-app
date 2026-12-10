@@ -15,7 +15,7 @@ from medical_rag.llm import (
     OllamaGenerator,
     make_generator,
 )
-from medical_rag.types import Chunk, SearchResult
+from medical_rag.types import AnswerPiece, Chunk, SearchResult
 
 
 class BrokenGenerator(Generator):
@@ -113,6 +113,133 @@ def test_ollama_generator_error_names_the_network_reason(monkeypatch) -> None:
     assert "Could not generate with Ollama at http://127.0.0.1:1" in str(info.value)
     assert "No connection could be made" in str(info.value)
     assert isinstance(info.value.__cause__, urllib.error.URLError)
+
+
+def _passage(text: str = "Eating more vegetables supports stroke prevention.") -> SearchResult:
+    return SearchResult(
+        chunk=Chunk(id="c1", text=text, metadata={"source_id": "diet.txt", "page": 1}),
+        score=0.8,
+        rank=1,
+    )
+
+
+class _StreamResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+
+@pytest.mark.parametrize("backend", ["api", "ollama"])
+def test_streaming_emits_each_token_and_asks_the_provider_to_stream(monkeypatch, backend):
+    if backend == "api":
+        body = b"".join(
+            b"data: " + json.dumps({"choices": [{"delta": {"content": piece}}]}).encode() + b"\n"
+            # A leading newline and a role-only first delta are both normal from providers.
+            for piece in ["\n", "Eat ", "more ", "vegetables", " [1]"]
+        ) + b"data: [DONE]\n"
+    else:
+        body = b"".join(
+            json.dumps({"message": {"content": piece}, "done": False}).encode() + b"\n"
+            for piece in ["\n", "Eat ", "more ", "vegetables", " [1]"]
+        ) + json.dumps({"message": {"content": ""}, "done": True}).encode() + b"\n"
+
+    sent = []
+
+    def fake_urlopen(request, timeout):
+        sent.append(json.loads(request.data))
+        return _StreamResponse(body)
+
+    monkeypatch.setattr("medical_rag.llm.urllib.request.urlopen", fake_urlopen)
+    generator = (
+        ApiGenerator("https://api.example.test/v1", "secret", "test")
+        if backend == "api"
+        else OllamaGenerator("http://ollama.test", "test")
+    )
+
+    pieces = list(generator.stream("What should I eat?", [_passage()]))
+
+    assert sent[0]["stream"] is True
+    # Each token arrives on its own, and the leading blank line is dropped.
+    assert [piece.text for piece in pieces] == ["Eat ", "more ", "vegetables", " [1]"]
+    assert all(piece.replaces_previous is False for piece in pieces)
+    assert "".join(piece.text for piece in pieces) == "Eat more vegetables [1]"
+
+
+def test_streaming_without_evidence_answers_once_without_calling_the_provider(monkeypatch):
+    def unexpected_request(*args, **kwargs):
+        raise AssertionError("No evidence should not trigger a provider call")
+
+    monkeypatch.setattr("medical_rag.llm.urllib.request.urlopen", unexpected_request)
+
+    for generator in [
+        ExtractiveGenerator(),
+        ApiGenerator("https://api.example.test/v1", "secret", "test"),
+        OllamaGenerator("http://ollama.test", "test"),
+    ]:
+        pieces = list(generator.stream("A question without retrieved evidence", []))
+        assert len(pieces) == 1
+        assert "reliabl" in pieces[0].text
+
+
+def test_streaming_reports_a_provider_that_sends_no_content(monkeypatch):
+    monkeypatch.setattr(
+        "medical_rag.llm.urllib.request.urlopen",
+        lambda request, timeout: _StreamResponse(b"data: [DONE]\n"),
+    )
+    generator = ApiGenerator("https://api.example.test/v1", "secret", "test")
+
+    with pytest.raises(RuntimeError) as info:
+        list(generator.stream("What should I eat?", [_passage()]))
+
+    assert "did not include any content" in str(info.value)
+
+
+def test_extractive_generator_streams_the_whole_answer_as_one_piece() -> None:
+    generator = ExtractiveGenerator()
+    passage = _passage()
+
+    pieces = list(generator.stream("What should I eat?", [passage]))
+
+    assert len(pieces) == 1
+    assert pieces[0].text == generator.generate("What should I eat?", [passage])
+
+
+def test_fallback_replaces_text_already_streamed_when_the_backend_dies_mid_answer(caplog):
+    class DiesMidAnswer(Generator):
+        model_name = "dies-mid-answer"
+
+        def generate(self, question, results, answer_mode="patient"):
+            raise RuntimeError("Could not generate with Ollama at http://localhost:11434")
+
+        def stream(self, question, results, answer_mode="patient"):
+            yield AnswerPiece("Half of an answer")
+            raise RuntimeError("Connection reset partway through the answer")
+
+    generator = FallbackGenerator(primary=DiesMidAnswer(), fallback=ExtractiveGenerator())
+
+    with caplog.at_level(logging.WARNING, logger="medical_rag"):
+        pieces = list(generator.stream("What should I eat after stroke?", [_passage()]))
+
+    assert [piece.replaces_previous for piece in pieces] == [False, True]
+    # Replaying the pieces must not leave the cut-off text glued to the fallback answer.
+    answer = ""
+    for piece in pieces:
+        answer = piece.text if piece.replaces_previous else answer + piece.text
+    assert "Half of an answer" not in answer
+    assert "Generation backend was unavailable" in answer
+    assert "mid-answer" in caplog.records[0].getMessage()
+
+
+def test_fallback_streams_the_extractive_answer_when_the_backend_never_starts() -> None:
+    generator = FallbackGenerator(primary=BrokenGenerator(), fallback=ExtractiveGenerator())
+
+    pieces = list(generator.stream("What should I eat after stroke?", [_passage()]))
+
+    # Nothing reached the reader, so there is nothing to replace.
+    assert [piece.replaces_previous for piece in pieces] == [False]
+    assert "Generation backend was unavailable" in pieces[0].text
 
 
 def test_fallback_generator_logs_backend_failure(caplog) -> None:

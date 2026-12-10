@@ -13,6 +13,7 @@ This project follows Semantic Versioning for the application release number:
 ### Added
 
 - Optional sign-in on the patient view: a "Sign in" button at the bottom of the chat sidebar, replaced by the Clerk account button once signed in. Asking questions still needs no account, and chat history stays in the browser.
+- Streamed answers in the patient view. `POST /ask/stream` returns the same payload as `/ask` over Server-Sent Events, emitting text as the model writes it and closing with the full payload and citations, so an answer starts appearing in well under a second instead of after the whole generation completes. Ollama and OpenAI-compatible API backends stream natively; backends that cannot stream send the answer as a single event.
 - Clerk sign-in for the developer workbench. `/dev` and its API (`/health`, `/sources`, `/library`, `/library/documents`, `/ingest`, `/eval/*`) need a signed-in user with `"admin": true` in their Clerk public metadata; the patient view and `/ask` stay public. Configure with `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`.
 - Library metadata editor and API for document type, population/topic tags, jurisdiction, publication date, version, lifecycle status, replacement links, and contextual source disagreements; optimistic revisions and atomic cross-process writes protect edits.
 - Pre-retrieval curation filters for JSON vector/BM25 and Qdrant search, with superseded/withdrawn sources excluded by default and explicit clinician-only historical access.
@@ -33,6 +34,10 @@ This project follows Semantic Versioning for the application release number:
 - `RAG_QDRANT_TIMEOUT_SECONDS`, `QDRANT_DATA_DIR`, and `QDRANT_WAL_CAPACITY_MB` for slow-disk Qdrant hosts.
 - `RAG_QDRANT_PREFER_GRPC` and `RAG_QDRANT_GRPC_PORT` to talk to Qdrant over gRPC; the Slurm job opens a gRPC tunnel when enabled, and the compose `qdrant` service publishes port `6334`.
 - Plain-text logging of request failures, backend fallbacks, API retries and skipped files under the `medical_rag` logger, with the level set by `RAG_LOG_LEVEL`. Log lines include the exception cause chain, and Ollama errors name the underlying network reason (timeout, connection refused, name resolution). Previously these were swallowed or only surfaced in the response body.
+
+### Fixed
+
+- Duplicate sidebar menu button in the patient view: the topbar toggle and the sidebar's own close button were both on screen while the sidebar was open.
 
 ### Removed
 

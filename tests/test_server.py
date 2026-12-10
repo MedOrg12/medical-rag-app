@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -429,3 +430,83 @@ def test_background_ingestion_failure_is_logged(tmp_path, caplog) -> None:
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert any("Background ingestion failed" in r.getMessage() for r in errors)
     assert any(r.exc_info is not None for r in errors)
+
+
+def _stream_events(client: TestClient, payload: dict) -> list[dict]:
+    with client.stream("POST", "/ask/stream", json=payload) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["x-accel-buffering"] == "no"
+        return [
+            json.loads(line[len("data:"):])
+            for line in response.iter_lines()
+            if line.startswith("data:")
+        ]
+
+
+def test_ask_stream_sends_text_first_then_the_same_payload_as_ask(tmp_path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "pilot.txt").write_text(
+        "Stroke recovery education uses plain language and written reminders for caregivers."
+    )
+    settings = Settings(
+        root_dir=tmp_path,
+        corpus_dir=corpus,
+        index_path=tmp_path / "index.json",
+        embedding_backend="hash",
+        generation_backend="extractive",
+        auth_disabled=True,
+    )
+    client = TestClient(create_app(settings))
+    assert client.post("/ingest", json={}).status_code == 200
+    question = {"question": "What supports stroke recovery education?"}
+
+    events = _stream_events(client, question)
+
+    assert [event["type"] for event in events[:-1]] == ["delta"] * (len(events) - 1)
+    assert events[-1]["type"] == "done"
+    streamed = "".join(event["text"] for event in events if event["type"] == "delta")
+    payload = events[-1]["payload"]
+    # The deltas must reconstruct exactly the answer the final payload reports.
+    assert streamed.strip() == payload["answer"]
+    blocking = client.post("/ask", json=question).json()
+    assert payload["answer"] == blocking["answer"]
+    assert [c["id"] for c in payload["citations"]] == [c["id"] for c in blocking["citations"]]
+    assert payload["generation_model"] == blocking["generation_model"]
+    assert "generation_seconds" in payload["timings"]
+
+
+def test_ask_stream_reports_failures_in_band_with_the_status_ask_would_return(tmp_path, caplog):
+    settings = Settings(
+        root_dir=tmp_path,
+        corpus_dir=tmp_path / "corpus",
+        index_path=tmp_path / ".rag" / "index.json",
+        embedding_backend="hash",
+        auth_disabled=True,
+    )
+    client = TestClient(create_app(settings), raise_server_exceptions=False)
+
+    with caplog.at_level(logging.WARNING, logger="medical_rag"):
+        with patch(
+            "medical_rag.pipeline.StrokeRAG.ask_stream", side_effect=FileNotFoundError("no index")
+        ):
+            missing = _stream_events(client, {"question": "What is a stroke?"})
+        with patch(
+            "medical_rag.pipeline.StrokeRAG.ask_stream", side_effect=RuntimeError("backend down")
+        ):
+            broken = _stream_events(client, {"question": "What is a stroke?"})
+        with patch(
+            "medical_rag.pipeline.StrokeRAG.ask_stream", side_effect=TimeoutError("internal:6333")
+        ):
+            crashed = _stream_events(client, {"question": "What is a stroke?"})
+
+    assert missing == [{"type": "error", "status": 409, "detail": "no index"}]
+    assert broken == [{"type": "error", "status": 400, "detail": "backend down"}]
+    # An unexpected failure must not leak its detail to the patient view.
+    assert crashed[0]["status"] == 500
+    assert "internal:6333" not in crashed[0]["detail"]
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("Ask stream rejected" in m and "no index" in m for m in messages)
+    assert any("Ask stream failed" in m and "backend down" in m for m in messages)
+    assert any("Unhandled error on POST /ask/stream" in m and "internal:6333" in m for m in messages)

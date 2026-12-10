@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -21,8 +23,27 @@ from medical_rag.embeddings import list_ollama_models, ollama_model_name_matches
 from medical_rag.evaluation import evaluate_rag, load_eval_suite
 from medical_rag.logging_config import configure_logging, describe_exception
 from medical_rag.pipeline import StrokeRAG
+from medical_rag.types import AnswerPiece
 
 logger = logging.getLogger(__name__)
+
+
+def _sse(event: dict[str, Any]) -> str:
+    # json.dumps escapes newlines, so no answer text can break the frame separator.
+    return f"data: {json.dumps(event)}\n\n"
+
+
+# Pages and assets carry no version in their URL, so without this a browser is free to reuse
+# a cached copy and keep showing an old interface after the files change. "no-cache" means
+# "ask before reusing", not "do not store": the ETag still answers an unchanged file with a 304.
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+class RevalidatingStaticFiles(StaticFiles):
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(NO_CACHE)
+        return response
 
 # Declares the Bearer scheme so /docs offers an Authorize button. auto_error=False leaves the
 # 401/403/503 decisions to the authenticator, which reads the same header. It lives at module
@@ -104,7 +125,7 @@ def create_app(
 
     static_dir = app_settings.root_dir / "static"
     if static_dir.exists():
-        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+        app.mount("/static", RevalidatingStaticFiles(directory=static_dir), name="static")
 
     def _run_background_ingestion(request: IngestRequest, source: Path | None) -> None:
         logger.info("Background ingestion started (source=%s, force=%s)", source, request.force)
@@ -159,7 +180,7 @@ def create_app(
     def root() -> Any:
         index_path = static_dir / "index.html"
         if index_path.exists():
-            return FileResponse(index_path)
+            return FileResponse(index_path, headers=NO_CACHE)
         return {"service": "Stroke Medical RAG", "docs": "/docs"}
 
     # The page itself holds no data, so it is served to everyone; dev.js asks for an admin
@@ -169,7 +190,7 @@ def create_app(
         developer_path = static_dir / "dev.html"
         if not developer_path.exists():
             raise HTTPException(status_code=404, detail="Developer view is not available")
-        return FileResponse(developer_path)
+        return FileResponse(developer_path, headers=NO_CACHE)
 
     @app.get("/auth/config")
     def auth_config() -> dict[str, Any]:
@@ -334,6 +355,63 @@ def create_app(
                 describe_exception(exc),
             )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/ask/stream")
+    def ask_stream(request: AskRequest) -> StreamingResponse:
+        """Answer over SSE so the text appears while the model is still writing.
+
+        Headers are already sent once the first frame leaves, so failures are reported as
+        an in-band error event carrying the status /ask would have returned.
+        """
+
+        def events() -> Iterator[str]:
+            try:
+                for event in rag.ask_stream(
+                    question=request.question,
+                    top_k=request.top_k,
+                    filters=request.filters,
+                    answer_mode=request.answer_mode,
+                    library_filters=request.library_filters,
+                ):
+                    if isinstance(event, AnswerPiece):
+                        yield _sse(
+                            {
+                                "type": "delta",
+                                "text": event.text,
+                                "replace": event.replaces_previous,
+                            }
+                        )
+                    else:
+                        yield _sse({"type": "done", "payload": event.answer.to_dict()})
+            except FileNotFoundError as exc:
+                logger.warning(
+                    "Ask stream rejected: index not available: %s", describe_exception(exc)
+                )
+                yield _sse({"type": "error", "status": 409, "detail": str(exc)})
+            except (RuntimeError, ValueError) as exc:
+                logger.warning(
+                    "Ask stream failed (mode=%s, top_k=%s): %s",
+                    request.answer_mode,
+                    request.top_k,
+                    describe_exception(exc),
+                )
+                yield _sse({"type": "error", "status": 400, "detail": str(exc)})
+            except Exception as exc:  # noqa: BLE001 - the stream owns its own error reporting
+                logger.error("Unhandled error on POST /ask/stream: %s", describe_exception(exc))
+                yield _sse(
+                    {
+                        "type": "error",
+                        "status": 500,
+                        "detail": "Internal server error; see the server log for details.",
+                    }
+                )
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            # Buffering anywhere in front of the app would defeat the point of streaming.
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/sources", dependencies=admin_only)
     def sources() -> list[dict[str, object]]:
