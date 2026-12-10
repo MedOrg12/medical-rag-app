@@ -316,7 +316,8 @@ body { overflow: hidden; }
 .workspace { height: 100dvh; overflow-y: auto; margin-left: var(--sidebar-width); transition: margin-left .2s ease; }
 .topbar { min-height: 76px; padding: 14px 24px; justify-content: flex-start; gap: 12px; border: 0; }
 .conversation-title { min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
-.workspace-label { margin-left: auto; font-size: 12px; color: var(--muted-soft); white-space: nowrap; }
+/* Carries the margin that pushes the topbar's right-hand controls over. */
+#toggle-theme { margin-left: auto; }
 main { min-height: calc(100dvh - 141px); }
 .welcome { padding-top: clamp(48px, 10vh, 110px); }
 .composer-area { position: sticky; bottom: 0; z-index: 2; margin-top: auto; }
@@ -336,9 +337,6 @@ main { min-height: calc(100dvh - 141px); }
   .sidebar-open .chat-sidebar { transform: translateX(0); }
   .workspace { margin-left: 0; }
   .topbar { padding: 10px 16px; min-height: 68px; }
-  /* The label carries the margin that pushes the topbar's right-hand controls over. */
-  .workspace-label { display: none; }
-  #toggle-theme { margin-left: auto; }
   .conversation-title { max-width: calc(100% - 56px); }
   main { min-height: calc(100dvh - 133px); }
   .history-delete { opacity: 1; }
