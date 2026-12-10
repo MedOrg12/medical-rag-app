@@ -119,6 +119,19 @@
       <footer class="footer">
         <p>Possible stroke symptoms? Call emergency services immediately.</p>
       </footer>
+
+      <!-- Floats over the workspace rather than sitting in the welcome column, and stays a child
+           of it so the mobile sidebar's inert handling covers the card too. -->
+      <aside id="welcome-card" class="welcome-card" aria-labelledby="welcome-card-title" hidden>
+        <svg class="welcome-card-icon" aria-hidden="true"><use href="/static/icons.svg#heart-pulse"></use></svg>
+        <div class="welcome-card-text">
+          <h2 id="welcome-card-title">A chatbot focused on stroke</h2>
+          <p>Answers are drawn from published stroke research and clinical guidance, and every one links to the numbered sources it used. Questions outside stroke care are beyond what it can answer.</p>
+        </div>
+        <button id="dismiss-welcome-card" class="welcome-card-dismiss" type="button" aria-label="Dismiss this introduction" title="Dismiss">
+          <svg aria-hidden="true"><use href="/static/icons.svg#x"></use></svg>
+        </button>
+      </aside>
     </div>
   </body>
 </html>

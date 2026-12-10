@@ -8,6 +8,8 @@ const ui = {
   stop: document.querySelector("#stop"),
   status: document.querySelector("#composer-status"),
   welcome: document.querySelector("#welcome"),
+  welcomeCard: document.querySelector("#welcome-card"),
+  dismissWelcomeCard: document.querySelector("#dismiss-welcome-card"),
   messages: document.querySelector("#messages"),
   availability: document.querySelector("#availability"),
   availabilityMessage: document.querySelector("#availability-message"),
@@ -21,6 +23,7 @@ const THEME_KEY = "stroke-companion:theme";
 const LEGACY_HISTORY_KEY = "stroke-companion:thread:v1";
 const HISTORY_KEY = "stroke-companion:chats:v2";
 const ACTIVE_CHAT_KEY = "stroke-companion:active-chat:v2";
+const WELCOME_CARD_KEY = "stroke-companion:welcome-card:v1";
 const HISTORY_LIMIT = 50;
 
 let ready = false;
@@ -236,6 +239,30 @@ function deleteChat(id) {
   });
 }
 
+// Only a reader whose browser holds nothing at all for this site has never used it, so the card
+// appears on that one load and is marked seen immediately: a reload, a new chat, or any later
+// visit finds the marker and stays quiet. Marking before showing also means a localStorage that
+// cannot be written keeps the card hidden, rather than repeating it on every single load.
+const FIRST_VISIT_KEYS = [WELCOME_CARD_KEY, HISTORY_KEY, LEGACY_HISTORY_KEY, THEME_KEY];
+
+function revealWelcomeCard() {
+  let firstVisit = false;
+  try {
+    if (FIRST_VISIT_KEYS.every((key) => localStorage.getItem(key) === null)) {
+      localStorage.setItem(WELCOME_CARD_KEY, "seen");
+      firstVisit = true;
+    }
+  } catch {
+    firstVisit = false;
+  }
+  ui.welcomeCard.hidden = !firstVisit;
+}
+
+ui.dismissWelcomeCard.addEventListener("click", () => {
+  ui.welcomeCard.hidden = true;
+  ui.question.focus();
+});
+
 async function initializeHistory() {
   await withHistoryLock(() => {
     const chats = loadChats();
@@ -257,6 +284,9 @@ async function initializeHistory() {
     selectChatId(id);
     renderThread();
     renderSidebar();
+    // Runs after any legacy migration, so a reader whose history was just moved over counts
+    // as a returning one.
+    revealWelcomeCard();
   });
 }
 
@@ -455,6 +485,8 @@ async function ask(question, existingArticle = null) {
   if (activeRequest || !ready || !question.trim()) return;
   if (!activeChatId) selectChatId(newEntryId());
   ui.welcome.hidden = true;
+  // The card floats above the thread, so it must not linger over an answer being written.
+  ui.welcomeCard.hidden = true;
   ui.messages.hidden = false;
   if (!existingArticle) appendQuestion(question);
   const article = existingArticle || createAnswer();

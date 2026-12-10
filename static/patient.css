@@ -127,6 +127,53 @@ main { width: min(100% - 48px, 760px); min-height: calc(100svh - 145px); margin:
 .eyebrow { color: var(--accent); font-size: 14px; font-weight: 600; margin-bottom: 15px; }
 h1 { font-size: 32px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .intro { margin-top: 12px; color: var(--muted); font-size: 18px; }
+/* Shown once to a first-time reader, so it borrows the soft accent surface rather than the
+   notice palette: this explains what the assistant covers, it does not warn. Floats at the
+   top so it never covers the composer, and under the sidebar's z-index (30) so opening the
+   sidebar on a narrow screen hides it behind the backdrop. */
+.welcome-card {
+  position: fixed;
+  z-index: 10;
+  top: 92px;
+  right: 24px;
+  width: min(360px, calc(100vw - 48px));
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--accent-soft-line);
+  border-radius: 12px;
+  background: var(--accent-soft-bg);
+  color: var(--accent-soft-ink);
+  box-shadow: 0 10px 30px var(--panel-shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-card { animation: welcome-card-in .22s ease-out; }
+  @keyframes welcome-card-in {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+.welcome-card-icon { color: var(--accent); margin-top: 2px; }
+.welcome-card-text { min-width: 0; }
+.welcome-card h2 { font-size: 15px; font-weight: 650; line-height: 1.5; }
+.welcome-card p { margin-top: 6px; font-size: 14px; line-height: 1.65; }
+.welcome-card-dismiss {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  margin: -4px -6px 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-soft-ink);
+}
+.welcome-card-dismiss:hover { background: var(--accent-soft-bg-hover); }
+.welcome-card-dismiss svg { width: 16px; height: 16px; }
 .suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin-top: 32px; }
 .suggestions button {
   text-align: left;
@@ -232,6 +279,7 @@ textarea:focus-visible { outline: none; }
   .welcome { padding: 36px 0 24px; }
   h1 { font-size: 28px; }
   .intro { font-size: 17px; }
+  .welcome-card { top: 78px; left: 16px; right: 16px; width: auto; gap: 12px; padding: 14px 15px; }
   .suggestions { grid-template-columns: 1fr; margin-top: 20px; }
   .suggestions button { min-height: 56px; padding-block: 12px; }
   .composer-area { padding: 18px 0; }
