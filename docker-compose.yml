@@ -1,5 +1,9 @@
 services:
   medical-rag:
+    # Production runs the image CI publishes for each commit of main; scripts/deploy.sh sets
+    # APP_TAG in .env (see docs/DEPLOYMENT.md). Locally, `docker compose up --build` builds
+    # from source and tags the result :local.
+    image: ghcr.io/medorg12/medical-rag-app:${APP_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile

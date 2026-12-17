@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a new medical-rag-app image every 2 minutes
+Documentation=file:///opt/medical-rag-app/docs/DEPLOYMENT.md
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
