@@ -6,3 +6,5 @@ pytest>=7.4.0
 qdrant-client>=1.19.0
 clerk-backend-api>=7.1.0
 python-dotenv>=1.0.0
+cryptography>=42
+psycopg[binary]>=3.2

@@ -61,8 +61,101 @@ function cleanEntries(entries) {
     .slice(-HISTORY_LIMIT);
 }
 
+const historyNotice = document.querySelector("#history-notice");
+let accountHistory = null;
+
+// Keep plaintext for signed-in accounts in memory only. Each queue belongs to one
+// Clerk session, so a delayed token or response cannot cross an account switch.
+async function syncHistory(state = accountHistory) {
+  if (!state || state.busy || state !== accountHistory) return;
+  state.busy = true;
+  try {
+    do {
+      const change = state.queue[0];
+      const token = await state.session.getToken();
+      if (state !== accountHistory) return;
+      if (!token || state.clerk.session?.id !== state.session.id) throw new Error();
+      const response = await fetch(change ? `/chats/${change.id}` : "/chats", {
+        method: change ? (change.entry ? "PUT" : "DELETE") : "GET",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(change?.entry),
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (state !== accountHistory) return;
+      // A rejected entry must not block later saves or deletes indefinitely.
+      if (change && [413, 422].includes(response.status)) {
+        state.rejected = true;
+        state.queue.shift();
+        continue;
+      }
+      if (!response.ok && response.status !== 410) throw new Error();
+      if (change) {
+        state.queue.shift();
+        continue;
+      }
+      const chats = await response.json();
+      if (state !== accountHistory) return;
+      // Never replace optimistic edits made while the snapshot was in flight.
+      if (state.queue.length) continue;
+      const previous = loadThread();
+      memoryChats = chats;
+      if (!state.loaded && !activeChatId) {
+        let selected;
+        try { selected = sessionStorage.getItem(state.selectionKey); } catch { /* Use latest. */ }
+        selectChatId(selected === "" ? null : chats.find(c => c.id === selected)?.id
+          || [...chats].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id || null);
+      }
+      state.loaded = true;
+      if (activeChatId && !chats.some(c => c.id === activeChatId)) startFresh();
+      else if (JSON.stringify(previous) !== JSON.stringify(loadThread())) {
+        if (activeRequest) pendingSync = true;
+        else renderThread();
+      }
+      renderSidebar();
+      historyNotice.textContent = state.rejected
+        ? "Some messages could not be saved. Check the conversation before leaving."
+        : "Synced across your devices.";
+      break;
+    } while (state === accountHistory);
+  } catch {
+    if (state === accountHistory) historyNotice.textContent =
+      "Sync unavailable. Unsaved changes stay in this tab. Retrying…";
+  } finally {
+    state.busy = false;
+  }
+}
+
+function queueChange(id, entry) {
+  const state = accountHistory;
+  state.queue.push({ id, entry });
+  historyNotice.textContent = "Syncing…";
+  syncHistory(state);
+}
+
+for (const event of ["focus", "online"]) window.addEventListener(event, () => syncHistory());
+setInterval(() => { if (!document.hidden) syncHistory(); }, 30000);
+
+function changeAccount(clerk) {
+  stopCurrentRequest();
+  memoryChats = [];
+  activeChatId = null;
+  ui.question.value = "";
+  document.querySelector("#history-search").value = "";
+  accountHistory = clerk?.session ? {
+    clerk, session: clerk.session, queue: [], selectionKey: ACTIVE_CHAT_KEY + ":" + clerk.user.id,
+  } : null;
+  renderThread();
+  renderSidebar();
+  resizeQuestion();
+  document.querySelector("#history-mode").textContent = accountHistory ? "Account history" : "Saved on this browser";
+  historyNotice.textContent = accountHistory ? "Syncing…" : "Your conversations stay on this device.";
+  if (accountHistory) return syncHistory();
+  return initializeHistory();
+}
+
 function loadChats() {
-  if (!storageAvailable) return memoryChats;
+  if (accountHistory || !storageAvailable) return memoryChats;
   try {
     const stored = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
     if (!Array.isArray(stored)) return memoryChats;
@@ -81,6 +174,7 @@ function loadChats() {
 
 function writeChats(chats) {
   memoryChats = chats;
+  if (!storageAvailable) return;
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(chats));
   } catch {
@@ -90,7 +184,8 @@ function writeChats(chats) {
 }
 
 function withHistoryLock(callback) {
-  if (navigator.locks?.request) return navigator.locks.request(HISTORY_KEY, callback).catch(() => {
+  if (accountHistory) return Promise.resolve(callback());
+  if (navigator.locks?.request) return navigator.locks.request(HISTORY_KEY, () => { if (!accountHistory) callback(); }).catch(() => {
     document.querySelector("#history-notice").textContent = "Could not save this change. Please try again.";
   });
   return Promise.resolve(callback());
@@ -98,7 +193,7 @@ function withHistoryLock(callback) {
 
 function selectChatId(id) {
   activeChatId = id;
-  try { sessionStorage.setItem(ACTIVE_CHAT_KEY, id || ""); } catch { /* Session remains usable. */ }
+  try { sessionStorage.setItem(accountHistory?.selectionKey || ACTIVE_CHAT_KEY, id || ""); } catch { /* Session remains usable. */ }
 }
 
 function loadThread() {
@@ -126,7 +221,8 @@ function saveEntry(entry, create = false) {
     chat.entries.sort((a, b) => a.createdAt - b.createdAt);
     chat.entries = chat.entries.slice(-HISTORY_LIMIT);
     chat.updatedAt = Date.now();
-    writeChats(chats);
+    if (accountHistory) queueChange(chatId, saved);
+    else writeChats(chats);
     renderSidebar();
   });
 }
@@ -225,10 +321,14 @@ function startFresh() {
 
 function deleteChat(id) {
   withHistoryLock(() => {
-    writeChats(loadChats().filter((chat) => chat.id !== id));
+    const remaining = loadChats().filter((chat) => chat.id !== id);
+    if (accountHistory) {
+      memoryChats = remaining;
+      queueChange(id);
+    } else writeChats(remaining);
     if (activeChatId === id) startFresh();
     else renderSidebar();
-    document.querySelector("#history-notice").textContent = storageAvailable
+    if (!accountHistory) historyNotice.textContent = storageAvailable
       ? "Chat deleted from this browser." : "Chat removed for this session. Browser storage is unavailable.";
     document.querySelector("#new-session").focus();
   });
@@ -494,6 +594,7 @@ document.querySelector("#new-session").addEventListener("click", () => {
 
 // Other tabs update the list without changing this tab's selected conversation.
 window.addEventListener("storage", (event) => {
+  if (accountHistory) return;
   if (event.key !== HISTORY_KEY && event.key !== null) return;
   const chats = loadChats();
   if (activeChatId && !chats.some((chat) => chat.id === activeChatId)) startFresh();
@@ -531,15 +632,25 @@ async function setUpAccount() {
   try {
     ({ clerk } = await window.appAuth.load());
   } catch {
+    storageAvailable = false;
+    document.querySelector("#history-mode").textContent = "Temporary history";
+    historyNotice.textContent = "Sign-in unavailable. Chats stay in this tab only.";
     return;
   }
-  if (!clerk) return;
+  if (!clerk) return changeAccount(null);
   ui.account.hidden = false;
   let mounted = false;
+  let sessionId;
+  let initializing;
   const render = () => {
     const signedIn = Boolean(clerk.user);
     ui.signIn.hidden = signedIn;
     ui.userButton.hidden = !signedIn;
+    const current = clerk.session?.id || null;
+    if (sessionId !== current) {
+      sessionId = current;
+      initializing = changeAccount(clerk);
+    }
     if (signedIn === mounted) return;
     if (signedIn) clerk.mountUserButton(ui.userButton, { showName: true });
     else clerk.unmountUserButton(ui.userButton);
@@ -550,6 +661,7 @@ async function setUpAccount() {
   });
   clerk.addListener(render);
   render();
+  await initializing;
 }
 
 const mobileSidebar = window.matchMedia("(max-width: 800px)");
@@ -600,5 +712,4 @@ document.addEventListener("keydown", (event) => {
   }
 });
 setSidebar(sidebarOpen);
-initializeHistory().then(checkAvailability);
-setUpAccount();
+setUpAccount().then(checkAvailability);

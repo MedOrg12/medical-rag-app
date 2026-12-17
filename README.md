@@ -35,14 +35,15 @@ Open `http://127.0.0.1:8000` after starting the server.
 
 ## Sign-in
 
-Sign-in uses [Clerk](https://clerk.com). Access is split two ways:
+Sign-in uses [Clerk](https://clerk.com). Access depends on the endpoint.
 
 | Area | Who can use it |
 | --- | --- |
 | Patient view (`/`), `/status`, `/ready`, `POST /ask` | Everyone |
+| Account history (`GET /chats`, `PUT` and `DELETE /chats/{chat_id}`) | Signed-in users, for their own chats only |
 | Developer workbench (`/dev`) and its API: `/health`, `/sources`, `/library`, `/library/documents`, `/ingest`, `/ingest/status`, `/eval/questions`, `/eval/run` | Signed-in users whose Clerk **public metadata** contains `{"admin": true}` |
 
-The patient view also offers an optional sign-in: a "Sign in" button at the bottom of the chat sidebar, replaced by the Clerk account button once signed in. It changes nothing about what a visitor can do, and chat history stays in the browser. The button is hidden when the Clerk keys are missing or `RAG_AUTH_DISABLED` is set.
+The patient view also offers an optional sign-in: a "Sign in" button at the bottom of the chat sidebar, replaced by the Clerk account button once signed in. Signing in switches to account history. Guest chats remain on the device and are never uploaded automatically. The button is hidden when the Clerk keys are missing or `RAG_AUTH_DISABLED` is set.
 
 Set the keys from the Clerk dashboard (API keys page) in `.env` at the repository root. `python app.py` and Docker Compose both read it:
 
@@ -55,7 +56,35 @@ To make a user an administrator, open the user in the Clerk dashboard and set th
 
 The browser sends the Clerk session token as `Authorization: Bearer <token>`; the `__session` cookie is ignored so other sites cannot call the API with a visitor's cookie. To call a protected endpoint with `curl`, copy a token from the browser console of a signed-in page with `await Clerk.session.getToken()` (it expires after about a minute) and pass `-H "Authorization: Bearer $TOKEN"`.
 
-`CLERK_AUTHORIZED_PARTIES` lists the origins of this app's pages, comma-separated (for example `https://stroke.example.org`); tokens issued for any other origin are rejected. It is required with a production (`pk_live_`) key and optional with a development (`pk_test_`) key. Optionally set `CLERK_JWT_KEY` (the PEM public key, to verify tokens without fetching Clerk's JWKS). Until sign-in is fully configured, the protected areas answer 503 and the server logs what is missing at startup. For local development or tests without Clerk, `RAG_AUTH_DISABLED=true` opens them to everyone; the server logs a warning when it starts this way. Docker Compose deliberately does not pass this setting through.
+`CLERK_AUTHORIZED_PARTIES` lists the origins of this app's pages, comma-separated (for example `https://stroke.example.org`); tokens issued for any other origin are rejected. It is required with a production (`pk_live_`) key and optional with a development (`pk_test_`) key. Optionally set `CLERK_JWT_KEY` (the PEM public key, to verify tokens without fetching Clerk's JWKS). Until sign-in is fully configured, the protected areas answer 503 and the server logs what is missing at startup. For local development or tests without Clerk, `RAG_AUTH_DISABLED=true` opens the developer workbench to everyone and disables account history; the server logs a warning when it starts this way. Docker Compose deliberately does not pass this setting through.
+
+## Encrypted chat sync
+
+Configure Clerk as above. In the repository root `.env`, enable the Compose profile
+and set two independent secrets. Run `openssl rand -hex 32` twice and paste one
+result into each placeholder. Keep these values across restarts.
+
+```dotenv
+COMPOSE_PROFILES=history
+CHAT_DB_PASSWORD=<first result>
+CHAT_ENCRYPTION_KEY=<second result>
+```
+
+Run `docker compose up -d chat-db` and then `python app.py`, or start the whole stack
+with `docker compose up --build`. Postgres 16 uses the persistent `chat_data` volume
+and listens locally on `127.0.0.1:55432` (override with `CHAT_DB_PORT`). The API
+creates its table on first use. Sign in on two devices with the same account to
+see synced conversations. The sidebar refreshes on focus, reconnect and every
+30 seconds while visible. Wait for the sync confirmation before closing the tab.
+During an outage, pending changes stay in memory and retry while the tab is open.
+
+The server encrypts each conversation, including questions, answers, citations
+and timestamps, with AES-256-GCM before writing it to Postgres. Account and chat
+IDs, ciphertext lengths and deletion markers remain visible. The server can
+decrypt chats. Keep the key separate from database backups and protect `.env`.
+Losing or replacing the key makes existing history unreadable. Use HTTPS outside
+localhost. To run the database integration test against the local service, use
+`CHAT_TEST_POSTGRES=1 pytest tests/test_history.py`.
 
 ## Docker
 
@@ -381,11 +410,11 @@ The default page at `/` is a patient and caregiver question-and-answer view. It 
 plain-language patient mode and the server's configured retrieval defaults, with no
 model settings, ingestion controls, or evaluation panels. Answers support readable
 paragraphs/lists, inline citations, expandable sources per answer, copying, and retrying.
-The collapsible sidebar keeps separate conversations in browser local storage. Use **New chat**
+The collapsible sidebar shows separate conversations. Use **New chat**
 to start a conversation while keeping earlier chats, search questions and answers, reopen a
 chat, or delete it. Chats are grouped by their most recent activity. The sidebar becomes a
 drawer on smaller screens. Existing single-thread browser history migrates automatically.
-History stays in this browser and is not synced to an account; clearing site data removes it.
+Signed-in chats sync to the account. Guest history uses unencrypted browser local storage and clearing site data removes it.
 If storage is full or blocked, the app displays a notice and keeps changes for the current
 page session only.
 Each question is answered independently; previous messages are not sent to the model.

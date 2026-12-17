@@ -53,6 +53,10 @@ services:
       RAG_TOP_K: ${RAG_TOP_K:-5}
       CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
       CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+      CHAT_DB_HOST: chat-db
+      CHAT_DB_PORT: 5432
+      CHAT_DB_PASSWORD: ${CHAT_DB_PASSWORD:-}
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY:-}
       CLERK_JWT_KEY: ${CLERK_JWT_KEY:-}
       CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-}
     restart: unless-stopped
@@ -63,6 +67,18 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+
+  chat-db:
+    image: postgres:16
+    profiles: [history]
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: ${CHAT_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${CHAT_DB_PORT:-55432}:5432"
+    volumes:
+      - chat_data:/var/lib/postgresql/data
+    restart: unless-stopped
 
   embedder:
     build:
@@ -125,6 +141,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  chat_data:
   rag_index:
   embedder_hf:
   ollama_data:
