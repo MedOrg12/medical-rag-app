@@ -1,0 +1,12 @@
+---
+# A repository-scoped staging bot with Contents read and Commit statuses write.
+github_token: ""
+# Credentials for GHCR read access only.
+ghcr_username: ""
+ghcr_token: ""
+# Staging credentials only. The deployer manages APP_IMAGE and DEPLOY_COMMIT.
+staging_env: |
+  CLERK_PUBLISHABLE_KEY=pk_test_REPLACE
+  CLERK_SECRET_KEY=sk_test_REPLACE
+  RAG_EMBEDDING_BACKEND=hash
+  RAG_GENERATION_BACKEND=extractive

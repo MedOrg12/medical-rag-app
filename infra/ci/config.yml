@@ -1,0 +1,40 @@
+---
+- name: Check that Ansible preserves a deployer's release fields
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  vars:
+    staging_env: "CLERK_PUBLISHABLE_KEY=pk_test_sample"
+  tasks:
+    - name: Allocate an isolated checkout
+      ansible.builtin.tempfile:
+        state: directory
+      register: checkout
+    - name: Exercise configuration updates
+      vars:
+        app_dir: "{{ checkout.path }}"
+      block:
+        - name: Simulate a deployed image
+          ansible.builtin.copy:
+            dest: "{{ app_dir }}/.env"
+            mode: "0600"
+            content: |
+              APP_IMAGE=example@sha256:abc
+              DEPLOY_COMMIT=123
+        - name: Apply the staging settings
+          ansible.builtin.include_tasks: ../ansible/roles/staging/tasks/config.yml
+        - name: Apply identical settings again
+          ansible.builtin.include_tasks: ../ansible/roles/staging/tasks/config.yml
+        - name: Verify release pins and idempotence
+          ansible.builtin.assert:
+            that:
+              - not staging_settings.changed
+              - "'APP_IMAGE=example@sha256:abc' in lookup('file', app_dir + '/.env')"
+              - "'DEPLOY_COMMIT=123' in lookup('file', app_dir + '/.env')"
+              - staging_env in lookup('file', app_dir + '/.env')
+      always:
+        - name: Clean up the test checkout
+          ansible.builtin.file:
+            path: "{{ checkout.path }}"
+            state: absent

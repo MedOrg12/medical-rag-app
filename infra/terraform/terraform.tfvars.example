@@ -1,0 +1,4 @@
+ssh_public_key        = "ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY"
+existing_network_name = "REPLACE_WITH_PROJECT_NETWORK"
+# Example only. Use the actual VPN egress range or trusted public IP.
+admin_cidrs = ["192.0.2.10/32"]

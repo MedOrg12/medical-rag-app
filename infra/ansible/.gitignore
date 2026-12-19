@@ -1,0 +1,4 @@
+.ansible/
+inventory/staging.yml
+inventory/group_vars/staging/vault.yml
+corpus/

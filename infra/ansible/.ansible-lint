@@ -1,0 +1,5 @@
+---
+profile: moderate
+exclude_paths:
+  - inventory/staging.yml
+  - .ansible/

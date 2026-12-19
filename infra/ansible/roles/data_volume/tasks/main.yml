@@ -1,0 +1,21 @@
+---
+# Formats the Cinder data volume on first use and mounts it at {{ data_mount }}.
+# The device path comes from the Terraform-generated inventory.
+- name: Wait for the data volume device
+  ansible.builtin.wait_for:
+    path: "{{ data_volume_device }}"
+    timeout: 120
+
+- name: Create an ext4 filesystem (no-op if one exists)
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ data_volume_device }}"
+    opts: -L rag-data
+
+- name: Mount the data volume
+  ansible.posix.mount:
+    path: "{{ data_mount }}"
+    src: "{{ data_volume_device }}"
+    fstype: ext4
+    opts: defaults
+    state: mounted

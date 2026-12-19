@@ -1,0 +1,7 @@
+---
+staging:
+  hosts:
+    medical-rag-staging:
+      ansible_host: 192.0.2.10
+      ansible_user: ubuntu
+      data_volume_device: /dev/disk/by-id/virtio-00000000-0000-0000-0

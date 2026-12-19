@@ -1,0 +1,9 @@
+---
+- name: Manage staging settings while preserving the last healthy release
+  ansible.builtin.blockinfile:
+    path: "{{ app_dir }}/.env"
+    create: true
+    mode: "0600"
+    block: "{{ staging_env }}"
+  no_log: true
+  register: staging_settings

@@ -1,0 +1,64 @@
+---
+- name: Provision the dedicated Arbutus staging host
+  hosts: staging
+  become: true
+  vars:
+    data_mount: /data
+    app_dir: /opt/medical-rag-staging
+    corpus_dir: /opt/medical-rag-staging-corpus
+    repo_root: "{{ playbook_dir }}/../../.."
+  pre_tasks:
+    - name: Check the host identity and attached Cinder device before making changes
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'medical-rag-staging'
+          - ansible_facts['hostname'] == 'medical-rag-staging-app'
+          - data_volume_device is match('^/dev/disk/by-id/virtio-[a-f0-9-]{20}$')
+          - ansible_facts['distribution'] == 'Ubuntu'
+    - name: Require staging credentials and reserve deployment fields
+      ansible.builtin.assert:
+        that:
+          - github_token | length > 0
+          - ghcr_username | length > 0
+          - ghcr_token | length > 0
+          - "'REPLACE' not in staging_env"
+          - "'CLERK_PUBLISHABLE_KEY=pk_test_' in staging_env"
+          - "'CLERK_SECRET_KEY=sk_test_' in staging_env"
+          - "'APP_IMAGE=' not in staging_env and 'DEPLOY_COMMIT=' not in staging_env"
+      no_log: true
+    - name: Require a sample corpus on the controller
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.fileglob', playbook_dir + '/../corpus/*.pdf') | length > 0
+    - name: Wait for cloud-init to finish
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+    - name: Inspect the existing staging timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/medical-rag-deploy@.timer
+      register: previous_timer
+
+    - name: Pause scheduled deployments during provisioning
+      ansible.builtin.systemd_service:
+        name: medical-rag-deploy@staging.timer
+        state: stopped
+      when: previous_timer.stat.exists
+
+    # Query a transient oneshot without changing its state or interrupting rollback.
+    - name: Wait for any active staging release to finish  # noqa command-instead-of-module
+      ansible.builtin.command: systemctl show --property=ActiveState --value medical-rag-deploy@staging.service
+      changed_when: false
+      register: release_state
+      until: release_state.stdout in ['inactive', 'failed']
+      delay: 10
+      retries: 180
+      when: previous_timer.stat.exists
+
+    - name: Install prerequisites
+      ansible.builtin.apt:
+        name: [ca-certificates, git, python3-requests, python3-debian, util-linux, e2fsprogs]
+        update_cache: true
+        cache_valid_time: 3600
+  roles:
+    - data_volume
+    - docker
+    - staging

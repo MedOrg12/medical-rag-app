@@ -22,3 +22,4 @@ old_code/
 tests/
 # The corpus is mounted at runtime (see docker-compose.yml) rather than baked into the image.
 pdfs/*.pdf
+infra/

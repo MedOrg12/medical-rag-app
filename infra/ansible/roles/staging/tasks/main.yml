@@ -1,0 +1,117 @@
+---
+- name: Create staging configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /etc/medical-rag
+    - /usr/local/libexec
+    - "{{ corpus_dir }}"
+
+- name: Install the repository token outside the checkout
+  ansible.builtin.copy:
+    dest: /etc/medical-rag/github-token
+    content: "{{ github_token }}"
+    mode: "0600"
+  no_log: true
+
+- name: Install a noninteractive Git password helper for the private checkout
+  ansible.builtin.copy:
+    dest: /usr/local/libexec/medical-rag-askpass
+    mode: "0700"
+    content: |
+      #!/bin/sh
+      case "$1" in
+        *"https://x-access-token@github.com"*) cat /etc/medical-rag/github-token ;;
+        *) exit 1 ;;
+      esac
+
+- name: Bootstrap the repository once and leave subsequent checkouts to the deployer
+  ansible.builtin.git:
+    repo: https://x-access-token@github.com/MedOrg12/medical-rag-app.git
+    dest: "{{ app_dir }}"
+    version: main
+    update: false
+  environment:
+    GIT_ASKPASS: /usr/local/libexec/medical-rag-askpass
+    GIT_TERMINAL_PROMPT: "0"
+
+- name: Configure noninteractive fetches for the staging timer
+  ansible.builtin.copy:
+    dest: /etc/medical-rag/staging.conf
+    mode: "0600"
+    content: |
+      GIT_ASKPASS=/usr/local/libexec/medical-rag-askpass
+      GIT_TERMINAL_PROMPT=0
+
+- name: Copy approved sample PDFs to the read-only corpus mount
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ corpus_dir }}/{{ item | basename }}"
+    mode: "0644"
+  with_fileglob:
+    - "{{ playbook_dir }}/../corpus/*.pdf"
+  register: staging_samples
+
+- name: Apply the staging configuration
+  ansible.builtin.import_tasks: config.yml
+
+- name: Install the reviewed deployment scripts and unit templates
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: scripts/deploy.sh, dest: /usr/local/libexec/medical-rag-deploy, mode: "0755" }
+    - { src: scripts/staging_status.py, dest: /usr/local/libexec/staging_status.py, mode: "0644" }
+    - { src: deploy/systemd/medical-rag-deploy@.service, dest: /etc/systemd/system/medical-rag-deploy@.service, mode: "0644" }
+    - { src: deploy/systemd/medical-rag-deploy@.timer, dest: /etc/systemd/system/medical-rag-deploy@.timer, mode: "0644" }
+
+- name: Start the private staging Qdrant instance
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"
+    project_name: medical-rag-staging
+    files: [docker-compose.yml, deploy/compose.staging.yml]
+    services: [qdrant]
+    state: present
+    pull: missing
+
+- name: Reload unit templates
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Check whether a previous provisioning run completed
+  ansible.builtin.stat:
+    path: /etc/medical-rag/provisioned
+  register: staging_provisioned
+
+- name: Validate a new configuration through the same staging deployer
+  ansible.builtin.command: /usr/local/libexec/medical-rag-deploy staging --retry
+  environment:
+    GIT_ASKPASS: /usr/local/libexec/medical-rag-askpass
+    GIT_TERMINAL_PROMPT: "0"
+  when: staging_settings.changed or staging_samples.changed or not staging_provisioned.stat.exists
+  changed_when: true
+
+- name: Require a ready app before enabling automatic updates
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8001/ready
+    status_code: 200
+  register: staging_ready
+  until: staging_ready.status == 200
+  retries: 30
+  delay: 5
+
+- name: Enable only the staging timer
+  ansible.builtin.systemd_service:
+    name: medical-rag-deploy@staging.timer
+    enabled: true
+    state: started
+
+
+- name: Record successful bootstrap
+  ansible.builtin.copy:
+    dest: /etc/medical-rag/provisioned
+    content: "staging\n"
+    mode: "0600"
