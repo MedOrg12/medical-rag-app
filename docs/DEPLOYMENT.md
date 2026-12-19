@@ -19,8 +19,7 @@ a local record that the exact image digest passed staging.
    and checks out its commit. The timer checks again two minutes after each run finishes,
    so it can skip intermediate commits.
 2. Check `sudo journalctl -u medical-rag-deploy@staging -n 40`. Look for
-   `Deployed staging <commit> sha256:<digest>`. Review the staging site through the team
-   access gateway. Confirm sign-in and try the changed feature.
+   `Deployed staging <commit> sha256:<digest>`. Review the public staging site over HTTPS. Confirm sign-in and try the changed feature.
 3. In GitHub Actions, choose **Promote to production → Run workflow** on **main**.
    Paste the full commit and digest (including `sha256:`) from that successful run.
    The workflow verifies the pair and tags the same manifest as `:production` without
@@ -57,9 +56,19 @@ Keep existing production data mounted under the same project and volume names. C
    `/opt/medical-rag-staging-corpus` outside Git, readable by container UID 10001.
    Staging mounts this directory read-only in place of the tracked PDFs. Set the staging generation
    backend to match production. Configure the staging origin in Clerk.
-2. Put a team-only access gateway or authenticated reverse proxy in front of
-   `127.0.0.1:8001`. The patient API allows anonymous requests. For private testing,
-   an SSH tunnel to that loopback port also works. Avoid publishing staging directly.
+2. Point a staging hostname such as `staging.example.org` at the VM's existing public IP.
+   Add a virtual host on the existing HTTPS proxy that forwards to `127.0.0.1:8001`.
+   Visitors can ask questions without signing in. Keep the existing Clerk admin checks
+   and keep the raw app and Qdrant ports private. Only stage PDFs approved for public
+   distribution because visitors can open the cited documents.
+
+   [Example Nginx configuration](../deploy/staging.nginx.conf.example) redirects HTTP
+   to HTTPS, adds a staging notice and `X-Robots-Tag: noindex, nofollow`, and limits
+   `/ask` to 10 requests per minute per IP with a burst of three. Adjust the limit for
+   expected traffic and provider budgets. Replace the example hostname and certificate
+   paths, confirm Nginx has the HTTP substitution module, and test with `sudo nginx -t`
+   before reloading. If another proxy already owns ports 80 and 443, configure the
+   equivalent rules there. No additional public IP or access gateway is required.
 3. Start the staging database with the override below. Its ports stay internal and
    its named volume is scoped to the staging project. Use these same Compose flags
    for all staging maintenance. Allow startup ingestion or provision the sample index
@@ -82,7 +91,10 @@ Keep existing production data mounted under the same project and volume names. C
    sudo systemctl enable --now medical-rag-deploy@staging.timer
    ```
 
-5. Follow the release steps above. After the first promotion, start production and
+5. Open the public staging URL in a signed-out session. Check the staging notice,
+   anonymous chat and the `X-Robots-Tag` response header. Confirm anonymous requests
+   to `/health` still receive HTTP 401 and the production site is unchanged.
+   Follow the release steps above. After the first promotion, start production and
    verify readiness before enabling its timer. A first deployment has no managed
    rollback target. Back up the previous configuration and data before switching.
 
