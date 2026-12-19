@@ -1,9 +1,10 @@
-# Staging and production on one VM
+# Staging and production on separate VMs
 
 CI publishes `ghcr.io/medorg12/medical-rag-app:sha-<full commit>` after tests and the
-image build pass on `main`. The VM polls GitHub and GHCR over outbound connections.
+image build pass on `main`. Each VM polls GitHub and GHCR over outbound connections.
 A merge updates staging only. Production requires both the manual promotion tag and
-a local record that the exact image digest passed staging.
+a successful GitHub commit status for the exact image digest from the trusted staging account.
+The hosts need no shared disk or direct connection.
 
 | | Staging | Production |
 | --- | --- | --- |
@@ -23,9 +24,10 @@ a local record that the exact image digest passed staging.
    access gateway. Confirm sign-in and try the changed feature.
 3. In GitHub Actions, choose **Promote to production → Run workflow** on **main**.
    Paste the full commit and digest (including `sha256:`) from that successful run.
-   The workflow verifies the pair and tags the same manifest as `:production` without
-   rebuilding. A workflow success means the tag was published. The VM checks the
-   digest against its staging records before it changes production.
+   The workflow verifies the pair and checks the newest `staging/<digest>` status
+   on that commit before tagging the same manifest as `:production` without rebuilding.
+   A workflow success means the tag was published. Production checks the image revision,
+   main ancestry and remote staging status independently before switching.
 4. Check `sudo journalctl -u medical-rag-deploy@production -n 40` for the same commit
    and digest and verify `curl -fsS http://127.0.0.1:8000/ready`.
 
@@ -36,12 +38,19 @@ index and corpus changes must be backward compatible or have a separate recovery
 
 ## One-time setup
 
-Use two independent root-controlled clones with full history, their own `.env` files and
-separate corpus directories. The installed service executes code from `main` as root.
-Protect that branch and restrict checkout, package and workflow write access. Any writer
-who can move the GHCR production tag can request a previously staged release. Restrict
-the GitHub **production** environment to `main` and configure required reviewers if a
-second approval is needed. The workflow itself requires a manual dispatch.
+Use a dedicated root-controlled clone with full history on each VM. The installed
+service executes code from `main` as root. Protect that branch and restrict checkout,
+package and workflow write access. A package writer can request a previously staged
+release by moving the GHCR production tag. Restrict the GitHub **production** environment
+to `main` and configure required reviewers if a second approval is needed.
+
+Use a dedicated staging GitHub account. Install a repository-scoped token as
+`/etc/medical-rag/github-token` (root only, mode 0600) on each VM. Grant **Commit statuses**
+write on staging and read on production. Keep registry and Git access separate. Set
+`STAGING_REPORTER` to the staging account's exact GitHub login in both the GitHub
+Actions production environment variables and `/etc/medical-rag/production.conf`
+(`STAGING_REPORTER=account-name`) on the production VM. A missing reporter, missing status,
+unexpected author or API failure blocks promotion. No inbound webhook is required.
 
 Install Git, Bash, Python 3, flock, systemd, Docker with Buildx and Compose supporting
 `!override`, `!reset` and `up --wait`. Verify root can fetch both clones non-interactively
@@ -71,13 +80,15 @@ Keep existing production data mounted under the same project and volume names. C
      -f deploy/compose.staging.yml up -d qdrant
    ```
 
-4. Install the script and unit templates from the reviewed checkout. Repeat the install
+4. On each host, install the scripts and unit templates from its reviewed checkout. Repeat the install
    and daemon reload when those files change. Run staging manually before enabling it.
 
    ```bash
    sudo install -D -m 755 scripts/deploy.sh /usr/local/libexec/medical-rag-deploy
+   sudo install -m 644 scripts/staging_status.py /usr/local/libexec/staging_status.py
    sudo install -m 644 deploy/systemd/medical-rag-deploy@.{service,timer} /etc/systemd/system/
    sudo systemctl daemon-reload
+   # Staging VM only
    sudo systemctl start medical-rag-deploy@staging.service
    sudo systemctl enable --now medical-rag-deploy@staging.timer
    ```
@@ -98,14 +109,14 @@ Keep existing production data mounted under the same project and volume names. C
   requires a 401 from anonymous `/health` and runs q1 and q2 from the evaluation suite
   through the patient API. It checks for expected answer terms, cited source hints,
   valid citation IDs and provider fallback. These are smoke tests, not clinical validation.
-- The script pins `APP_IMAGE` and `DEPLOY_COMMIT` in each `.env` after success and records
-  staging passes under `staging/passed/<digest>`. Preserve that directory across VM
-  maintenance. A missing pass blocks production. An early promotion request remains
-  pending while that digest is tagged and can deploy once staging passes.
+- Each VM pins `APP_IMAGE` and `DEPLOY_COMMIT` in its own `.env`. Staging publishes
+  a pending status before switching and success after checks pass. If reporting fails
+  after a healthy switch, the timer retries publication. Wait for success before
+  dispatching promotion. A failed workflow needs a fresh dispatch.
 - Failed checks restore the previous healthy release. The timer skips that failed
   digest until the target changes. To retry after a fix, run
   `sudo /usr/local/libexec/medical-rag-deploy staging --retry` or substitute
-  `production`. Retry still requires the production tag and staging pass. A pending
+  `production` and pass `STAGING_REPORTER` via `sudo env STAGING_REPORTER=account-name`. Retry still requires the production tag and staging pass. A pending
   switch or failed rollback triggers recovery before the next fetch.
 - Pause either timer with `sudo systemctl stop medical-rag-deploy@production.timer`
   (or `@staging.timer`). Check the corresponding service for a run already in progress.
@@ -114,5 +125,5 @@ Keep existing production data mounted under the same project and volume names. C
   access or no promotion yet. Check CI and the journal. For long ingestion, tune
   `APP_START_PERIOD` in the appropriate `.env` and `DEPLOY_WAIT_TIMEOUT` in the service
   environment (default 300 seconds). The service timeout is 30 minutes including rollback.
-- Both projects share Docker's image store. Monitor disk space and retain rollback
-  images for both environments. The deployer never prunes the other project's images.
+- Monitor disk space on both VMs. Retain rollback images locally. The deployer does
+  not prune images automatically.

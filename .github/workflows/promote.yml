@@ -26,7 +26,18 @@ jobs:
     permissions:
       packages: write
       contents: read
+      statuses: read
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Require a successful staging check for this exact image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_REPORTER: ${{ vars.STAGING_REPORTER }}
+          COMMIT: ${{ inputs.commit }}
+          DIGEST: ${{ inputs.digest }}
+        run: python3 scripts/staging_status.py verify "$COMMIT" "$DIGEST"
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
@@ -46,4 +57,4 @@ jobs:
           docker buildx imagetools create --prefer-index=false -t "$image:production" "$image@$DIGEST"
           promoted=$(docker buildx imagetools inspect "$image:production" | awk '/^Digest:/ {print $2}')
           [[ "$promoted" == "$DIGEST" ]] || { echo "Unexpected production digest"; exit 1; }
-          echo "Requested production deployment of \`$COMMIT\` at \`$DIGEST\`. The VM requires a matching staging record." >> "$GITHUB_STEP_SUMMARY"
+          echo "Requested production deployment of \`$COMMIT\` at \`$DIGEST\`. The production VM verifies the staging status again." >> "$GITHUB_STEP_SUMMARY"

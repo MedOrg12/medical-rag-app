@@ -6,6 +6,7 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
+EnvironmentFile=-/etc/medical-rag/%i.conf
 ExecStart=/usr/local/libexec/medical-rag-deploy %i
 StateDirectory=medical-rag-deploy/%i
 UMask=0077

@@ -1,6 +1,7 @@
 """Exercise the deployment script against local Git repositories and a fake Docker CLI."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -46,6 +47,21 @@ def deploy(tmp_path):
         git(tmp_path, "clone", "-q", str(origin), str(app))
         (app / ".env").write_text("OTHER=value")  # intentionally no trailing newline
 
+    # Separate state roots communicate only through a fake GitHub status store.
+    shutil.copy(SCRIPT, tmp_path)
+    (tmp_path / "staging_status.py").write_text("""
+import os, sys
+from pathlib import Path
+action, commit, digest = sys.argv[1:]
+record = Path(__file__).parent / (commit + digest)
+if action == "verify":
+    if not record.exists() or record.read_text() != "success":
+        sys.exit("no staging pass")
+elif action == "success" and os.environ["STATUS_DOWN"] == "1":
+    sys.exit("report unavailable")
+else:
+    record.write_text(action)
+""")
     docker = tmp_path / "docker"
     docker.write_text("""#!/bin/bash
 set -eu
@@ -71,6 +87,7 @@ esac
         fail="",
         missing="",
         smoke=False,
+        status_down=False,
         error=False,
         retry=False,
         digest=None,
@@ -80,14 +97,15 @@ esac
             os.environ,
             PATH=f"{tmp_path}:{os.environ['PATH']}",
             DEPLOY_ROOT=str(tmp_path),
-            DEPLOY_STATE_ROOT=str(tmp_path / "state"),
+            DEPLOY_STATE_ROOT=str(tmp_path / environment / "state"),
+            STATUS_DOWN=str(int(status_down)),
             FAIL=fail,
             MISSING=missing,
             SMOKE_FAIL=str(int(smoke)),
             DIGEST=digest or image_digest(revision),
             REVISION=revision,
         )
-        args = [SCRIPT, environment]
+        args = [tmp_path / SCRIPT.name, environment]
         if retry:
             args.append("--retry")
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
@@ -143,7 +161,7 @@ def test_promote_exact_older_digest_and_reject_mismatches(deploy, tmp_path):
     second = release(origin)
     deploy()
     assert "no staging pass" in deploy("production", digest="sha256:" + "f" * 64, error=True)
-    assert "revision does not match" in deploy("production", digest=image_digest(first), error=True)
+    assert "no staging pass" in deploy("production", digest=image_digest(first), error=True)
     deploy("production", revision=first)
     calls = (prod / "calls").read_text()
     assert "imagetools inspect ghcr.io/medorg12/medical-rag-app:production" in calls
@@ -167,7 +185,7 @@ def test_failed_staging_checks_roll_back_then_allow_new_release(deploy, tmp_path
     assert "rolled back" in deploy(smoke=True, error=True)
     assert git(app, "rev-parse", "HEAD") == previous
     assert (app / ".env").read_text().endswith(f"DEPLOY_COMMIT={previous}\n")
-    assert not (tmp_path / "state/staging/passed" / image_digest(bad)).exists()
+    assert (tmp_path / (bad + image_digest(bad))).read_text() == "failure"
     good = release(origin)
     deploy()
     assert (app / ".env").read_text().endswith(f"DEPLOY_COMMIT={good}\n")
@@ -181,4 +199,12 @@ def test_retry_failed_rollback_before_skipping_bad_release(deploy, tmp_path):
     assert "rollback failed" in deploy(fail="all", error=True)
     assert "Restoring" in deploy()
     assert (app / "starts").read_text().endswith(f"@{image_digest(previous)} {previous}\n")
-    assert not (tmp_path / "state/staging/pending").exists()
+    assert not (tmp_path / "staging/state/staging/pending").exists()
+
+
+def test_retry_status_publication_without_repeating_checks(deploy, tmp_path):
+    assert "report unavailable" in deploy(status_down=True, error=True)
+    assert "no staging pass" in deploy("production", error=True)
+    deploy(smoke=True)
+    deploy("production")
+    assert len((tmp_path / "medical-rag-app/starts").read_text().splitlines()) == 1
