@@ -13,6 +13,7 @@ build/
 *.egg-info/
 
 .env
+.env.????????
 .rag/
 *.json.lock.sqlite*
 .rag-slurm/

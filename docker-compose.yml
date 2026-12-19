@@ -1,5 +1,7 @@
 services:
   medical-rag:
+    # The deployment script pins APP_IMAGE by digest after a healthy rollout.
+    image: ${APP_IMAGE:-ghcr.io/medorg12/medical-rag-app:local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -57,12 +59,11 @@ services:
       CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-}
     restart: unless-stopped
     healthcheck:
-      # /health needs an administrator sign-in; /status is public and makes no provider calls.
-      test: ["CMD", "curl", "-f", "http://localhost:8000/status"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/ready"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
+      start_period: ${APP_START_PERIOD:-60s}
 
   embedder:
     build:

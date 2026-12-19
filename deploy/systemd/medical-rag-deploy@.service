@@ -1,0 +1,12 @@
+[Unit]
+Description=Deploy medical-rag-app to %i
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/medical-rag-deploy %i
+StateDirectory=medical-rag-deploy/%i
+UMask=0077
+TimeoutStartSec=30min

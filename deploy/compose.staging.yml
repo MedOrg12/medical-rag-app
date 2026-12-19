@@ -1,0 +1,28 @@
+# Use with -p medical-rag-staging -f docker-compose.yml -f deploy/compose.staging.yml.
+# Never inherit production's host ports, Qdrant bind mount or remote database address.
+services:
+  medical-rag:
+    container_name: stroke-medical-rag-staging
+    ports: !override ["127.0.0.1:8001:8000"]
+    volumes:
+      - type: bind
+        source: /opt/medical-rag-staging-corpus
+        target: /app/pdfs
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      RAG_VECTOR_STORE: qdrant
+      RAG_QDRANT_URL: http://qdrant:6333
+      RAG_QDRANT_API_KEY: ""
+  qdrant:
+    container_name: stroke-medical-rag-staging-qdrant
+    profiles: !reset []
+    ports: !reset []
+    volumes: !override ["qdrant_data:/qdrant/storage"]
+  embedder:
+    container_name: stroke-medical-rag-staging-embedder
+    ports: !reset []
+  ollama:
+    container_name: stroke-medical-rag-staging-ollama
+    ports: !reset []

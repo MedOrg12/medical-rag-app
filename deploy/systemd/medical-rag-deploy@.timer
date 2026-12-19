@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a medical-rag-app release for %i
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

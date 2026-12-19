@@ -1,0 +1,49 @@
+name: Promote to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full main commit shown by the successful staging deployment
+        required: true
+        type: string
+      digest:
+        description: Staged image digest (sha256 followed by a colon and 64 hex digits)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: production-promotion
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point production at the approved manifest without rebuilding
+        env:
+          COMMIT: ${{ inputs.commit }}
+          DIGEST: ${{ inputs.digest }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/${REPOSITORY,,}"
+          actual=$(docker buildx imagetools inspect "$image:sha-$COMMIT" | awk '/^Digest:/ {print $2}')
+          [[ "$actual" == "$DIGEST" ]] || { echo "Commit and digest do not match"; exit 1; }
+          docker buildx imagetools create --prefer-index=false -t "$image:production" "$image@$DIGEST"
+          promoted=$(docker buildx imagetools inspect "$image:production" | awk '/^Digest:/ {print $2}')
+          [[ "$promoted" == "$DIGEST" ]] || { echo "Unexpected production digest"; exit 1; }
+          echo "Requested production deployment of \`$COMMIT\` at \`$DIGEST\`. The VM requires a matching staging record." >> "$GITHUB_STEP_SUMMARY"
