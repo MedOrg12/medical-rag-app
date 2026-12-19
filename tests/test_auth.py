@@ -278,7 +278,9 @@ def _session_token(private_key, **claims) -> str:
         "v": 2,
     }
     payload.update(claims)
-    return jwt.encode(payload, private_key, algorithm="RS256", headers={"kid": "ins_test"})
+    # Clerk 7.3 checks the session category before verifying the token or fetching JWKS.
+    headers = {"kid": "ins_test", "cat": "cl_B7d4PD111AAA"}
+    return jwt.encode(payload, private_key, algorithm="RS256", headers=headers)
 
 
 def test_sdk_verifies_session_tokens(tmp_path, signing_key) -> None:
