@@ -19,6 +19,7 @@ from medical_rag.config import Settings
 from medical_rag.curation import CatalogConflictError, DocumentMetadata, LibraryFilters
 from medical_rag.embeddings import list_ollama_models, ollama_model_name_matches
 from medical_rag.evaluation import evaluate_rag, load_eval_suite
+from medical_rag.history import ChatId, Entry, History
 from medical_rag.logging_config import configure_logging, describe_exception
 from medical_rag.pipeline import StrokeRAG
 
@@ -174,6 +175,29 @@ def create_app(
     @app.get("/auth/config")
     def auth_config() -> dict[str, Any]:
         return auth.client_config()
+
+    history = History(app_settings)
+
+    def history_owner(request: Request, _credentials: BearerCredentials, response: Response) -> str:
+        owner = auth.require_user(request).user_id
+        if not owner:
+            raise HTTPException(401, "Sign in to sync chats.")
+        response.headers["Cache-Control"] = "private, no-store"
+        return owner
+
+    owner_dependency = Depends(history_owner)
+
+    @app.get("/chats")
+    def chats(owner: str = owner_dependency) -> list[dict]:
+        return history.list_chats(owner)
+
+    @app.put("/chats/{chat_id}", status_code=204)
+    def save_chat(chat_id: ChatId, entry: Entry, owner: str = owner_dependency):
+        history.save(owner, chat_id, entry)
+
+    @app.delete("/chats/{chat_id}", status_code=204)
+    def delete_chat(chat_id: ChatId, owner: str = owner_dependency):
+        history.delete(owner, chat_id)
 
     @app.get("/auth/me")
     def auth_me(request: Request) -> dict[str, Any]:

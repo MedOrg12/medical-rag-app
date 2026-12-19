@@ -138,6 +138,51 @@ describe("conversation sidebar", { skip: process.env.RUN_BROWSER_TESTS !== "1" }
     } finally { await context.close(); }
   });
 
+  test("account chats retry, reload, and clear on sign-out without touching guest history", async () => {
+    const { context, page, errors } = await setup();
+    try {
+      await ask(page, "Guest question");
+      const guest = await page.evaluate(key => localStorage.getItem(key), KEY);
+      await context.route("**/static/auth.js", route => route.fulfill({
+        contentType: "application/javascript",
+        body: `window.appAuth = { load: async () => ({ clerk: {
+          user: { id: "alice" }, session: { id: "session", getToken: async () => "alice" },
+          mountUserButton() {}, unmountUserButton() {},
+          addListener(fn) { window.signOut = () => { this.user = this.session = null; fn(); }; }
+        } }) };`,
+      }));
+      let offline = true;
+      let chats = [];
+      await context.route(/\/chats(\/[^/]+)?$/, async route => {
+        const request = route.request();
+        assert.equal(request.headers().authorization, "Bearer alice");
+        if (offline) return route.fulfill({ status: 503 });
+        if (request.method() === "GET") return route.fulfill({ json: chats });
+        const id = request.url().split("/").pop();
+        chats = request.method() === "DELETE" ? [] :
+          [{ id, entries: [request.postDataJSON()], updatedAt: Date.now() }];
+        return route.fulfill({ status: 204 });
+      });
+      await page.reload();
+      await page.getByText("Account history").waitFor();
+      assert.equal(await page.locator(".history-chat").count(), 0);
+      await ask(page, "Private question", false);
+      await page.getByText(/Sync unavailable/).waitFor();
+      offline = false;
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await page.getByText(/Synced across/).waitFor();
+      assert.equal(chats[0].entries[0].payload.answer, answer.answer);
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), KEY), guest);
+      await page.reload();
+      await page.locator(".answer-body").waitFor();
+      assert.equal(await page.locator(".question-message").textContent(), "Private question");
+      await page.evaluate(() => window.signOut());
+      await page.getByRole("button", { name: "Guest question", exact: true }).waitFor();
+      assert.equal(await page.locator(".question-message").textContent(), "Guest question");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   test("mobile drawer closes on Escape and selection without horizontal overflow", async () => {
     const { context, page, errors } = await setup({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     try {

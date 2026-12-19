@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 
@@ -123,6 +123,10 @@ class Settings:
     qdrant_timeout_seconds: float = 120.0
     qdrant_prefer_grpc: bool = False
     qdrant_grpc_port: int = 6334
+    chat_db_host: str = "127.0.0.1"
+    chat_db_port: int = 55432
+    chat_db_password: str = field(default="", repr=False)
+    chat_encryption_key: str = field(default="", repr=False)
     clerk_publishable_key: str | None = None
     clerk_secret_key: str | None = None
     clerk_jwt_key: str | None = None
@@ -215,6 +219,10 @@ class Settings:
             qdrant_prefer_grpc=os.getenv("RAG_QDRANT_PREFER_GRPC", "false").lower()
             in {"1", "true", "yes", "on"},
             qdrant_grpc_port=_env_int("RAG_QDRANT_GRPC_PORT", 6334),
+            chat_db_host=os.getenv("CHAT_DB_HOST", "127.0.0.1"),
+            chat_db_port=_env_int("CHAT_DB_PORT", 55432),
+            chat_db_password=os.getenv("CHAT_DB_PASSWORD", ""),
+            chat_encryption_key=os.getenv("CHAT_ENCRYPTION_KEY", ""),
             clerk_publishable_key=os.getenv("CLERK_PUBLISHABLE_KEY", "").strip() or None,
             clerk_secret_key=os.getenv("CLERK_SECRET_KEY", "").strip() or None,
             clerk_jwt_key=_env_multiline("CLERK_JWT_KEY"),
