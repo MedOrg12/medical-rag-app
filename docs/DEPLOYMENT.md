@@ -63,9 +63,9 @@ Keep existing production data mounted under the same project and volume names. C
    distribution because visitors can open the cited documents.
 
    [Example Nginx configuration](../deploy/staging.nginx.conf.example) redirects HTTP
-   to HTTPS, adds a staging notice and `X-Robots-Tag: noindex, nofollow`, and limits
-   `/ask` to 10 requests per minute per IP with a burst of three. Adjust the limit for
-   expected traffic and provider budgets. Replace the example hostname and certificate
+   to HTTPS and adds a staging notice and `X-Robots-Tag: noindex, nofollow`.
+   Cloudflare proxies staging traffic, so the example routes `/ask` through the same
+   location as other requests. Replace the example hostname and certificate
    paths, confirm Nginx has the HTTP substitution module, and test with `sudo nginx -t`
    before reloading. If another proxy already owns ports 80 and 443, configure the
    equivalent rules there. No additional public IP or access gateway is required.
