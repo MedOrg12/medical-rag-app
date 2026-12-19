@@ -102,33 +102,3 @@ def test_rendered_staging_isolation():
     for name, volume in stage["volumes"].items():
         if name in prod["volumes"]:
             assert volume["name"] != prod["volumes"][name]["name"]
-
-
-def test_remote_staging_status(monkeypatch):
-    from scripts import staging_status
-
-    commit = "a" * 40
-    digest = "sha256:" + "b" * 64
-    records = []
-
-    def api(path, payload=None):
-        if payload:
-            assert path == f"statuses/{commit}"
-            records.insert(0, dict(payload, creator={"login": "staging-bot"}))
-            return
-        assert path.startswith(f"commits/{commit}/statuses?")
-        return records
-
-    monkeypatch.setattr(staging_status, "api", api)
-    monkeypatch.setenv("STAGING_REPORTER", "staging-bot")
-    staging_status.status("success", commit, digest)
-    staging_status.status("verify", commit, digest)
-    with pytest.raises(SystemExit, match="No staging pass"):
-        staging_status.status("verify", commit, "sha256:" + "c" * 64)
-    records[0]["creator"]["login"] = "another-account"
-    with pytest.raises(SystemExit, match="unexpected account"):
-        staging_status.status("verify", commit, digest)
-    records[0]["creator"]["login"] = "staging-bot"
-    staging_status.status("pending", commit, digest)
-    with pytest.raises(SystemExit, match="unsuccessful"):
-        staging_status.status("verify", commit, digest)

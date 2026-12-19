@@ -14,7 +14,7 @@ esac
 image=ghcr.io/medorg12/medical-rag-app
 state_root=${DEPLOY_STATE_ROOT:-/var/lib/medical-rag-deploy}
 state=$state_root/$env_name
-status_script=$(dirname "$(realpath "$0")")/staging_status.py
+passed=$state_root/staging/passed
 cd "${DEPLOY_ROOT:-/opt}/$checkout"
 [[ -f .env && ! -L .env ]] || die "expected a regular .env in $PWD"
 mkdir -p "$state"
@@ -25,6 +25,7 @@ flock -n 9 || die "another $env_name deploy is running"
 compose=(docker compose -p "$checkout" -f docker-compose.yml)
 if [[ $env_name == staging ]]; then
     compose+=(-f deploy/compose.staging.yml)
+    mkdir -p "$passed"
 fi
 
 switch_to() {
@@ -79,13 +80,17 @@ fi
 digest=$(docker buildx imagetools inspect "$image:$tag" | awk '/^Digest:/ {print $2}') ||
     die "cannot resolve $tag (check CI, registry access or promotion)"
 [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid image digest"
+if [[ $env_name == production ]]; then
+    [[ -f "$passed/$digest" ]] || die "no staging pass for $digest"
+    target=$(cat "$passed/$digest")
+fi
+if [[ ! $target =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$target" origin/main; then
+    die "release is not on main"
+fi
+
 if [[ $# == 1 ]]; then
-    if [[ $digest == "$previous" ]]; then
-        if [[ $env_name == staging && -f "$state/unreported" &&
-              $(cat "$state/unreported") == "$current $previous" ]]; then
-            python3 "$status_script" success "$current" "$previous"
-            rm -f "$state/unreported"
-        fi
+    if [[ $digest == "$previous" && $target == "$current" &&
+          ( $env_name == production || -f "$passed/$digest" ) ]]; then
         exit 0
     fi
     if [[ -f "$state/failed" && $(cat "$state/failed") == "$digest" ]]; then
@@ -93,43 +98,27 @@ if [[ $# == 1 ]]; then
     fi
 fi
 
+echo "Deploying $env_name $target $digest"
 docker pull --quiet "$image@$digest" >/dev/null
 revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image@$digest")
-if [[ $env_name == production ]]; then
-    target=$revision
-fi
-if [[ ! $target =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$target" origin/main; then
-    die "release is not on main"
-fi
 [[ $revision == "$target" ]] || die "image revision does not match $target"
-if [[ $env_name == production ]]; then
-    python3 "$status_script" verify "$target" "$digest"
-else
-    python3 "$status_script" pending "$target" "$digest"
-fi
-echo "Deploying $env_name $target $digest"
 
 validate() {
     if [[ $env_name == staging ]]; then
-        python3 scripts/check_staging.py &&
-            echo "$target $digest" > "$state/unreported"
+        python3 scripts/check_staging.py
     fi
 }
 
 touch "$state/pending"
 if switch_to "$target" "$digest" && validate && record_release; then
     if [[ $env_name == staging ]]; then
-        python3 "$status_script" success "$target" "$digest"
-        rm -f "$state/unreported"
+        echo "$target" > "$state/pass.tmp"
+        mv "$state/pass.tmp" "$passed/$digest"
     fi
     rm -f "$state/pending" "$state/failed"
     echo "Deployed $env_name $target $digest"
 else
-    rm -f "$state/unreported"
     echo "$digest" > "$state/failed"
-    if [[ $env_name == staging ]]; then
-        python3 "$status_script" failure "$target" "$digest" || echo "Could not report staging failure" >&2
-    fi
     [[ -n "$current" ]] || die "first deployment failed; no previous deploy to restore"
     restore
     die "deployment failed; rolled back to $current"
