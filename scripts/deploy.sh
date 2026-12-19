@@ -1,122 +1,125 @@
 #!/usr/bin/env bash
-# Deploys the image CI published to GHCR for a commit of main. Run by
-# medical-rag-deploy.timer on the production VM; see docs/DEPLOYMENT.md.
-#
-#   deploy.sh          follow main: deploy origin/main's image if it isn't running yet
-#   deploy.sh <commit> deploy that commit's image, e.g. a rollback (stop the timer first,
-#                      or the next tick moves production back to main)
-#
-# The checkout is moved to the deployed commit, so docker-compose.yml always matches the
-# image, and APP_TAG in .env records what is running. If the new container does not become
-# healthy, the previous commit is restored and the failed commit is skipped until main moves.
+# Installed outside both checkouts. Only staging follows main. See docs/DEPLOYMENT.md.
 set -euo pipefail
+umask 077
 
-IMAGE=ghcr.io/medorg12/medical-rag-app
-SERVICE=medical-rag
-APP_DIR="${DEPLOY_APP_DIR:-/opt/medical-rag-app}"
-STATE_DIR="${STATE_DIRECTORY:-/var/lib/medical-rag-deploy}"
-WAIT_TIMEOUT="${DEPLOY_WAIT_TIMEOUT:-300}"
-
-log() { echo "deploy: $*"; }
 die() { echo "deploy: $*" >&2; exit 1; }
+env_name=${1:-}
+case "$env_name" in
+    staging) checkout=medical-rag-staging ;;
+    production) checkout=medical-rag-app ;;
+    *) die "usage: deploy.sh staging|production [--retry]" ;;
+esac
+[[ $# == 1 || ( $# == 2 && $2 == --retry ) ]] || die "unexpected argument"
+image=ghcr.io/medorg12/medical-rag-app
+state_root=${DEPLOY_STATE_ROOT:-/var/lib/medical-rag-deploy}
+state=$state_root/$env_name
+passed=$state_root/staging/passed
+cd "${DEPLOY_ROOT:-/opt}/$checkout"
+[[ -f .env && ! -L .env ]] || die "expected a regular .env in $PWD"
+mkdir -p "$state"
+exec 9>"$state/lock"
+flock -n 9 || die "another $env_name deploy is running"
 
-# The commit whose image .env says is deployed, or nothing before the first deploy.
-deployed_commit() { sed -n 's/^APP_TAG=sha-\([0-9a-f]\{40\}\)$/\1/p' .env | tail -n 1; }
+# Use explicit project/file names even if the host has other Compose settings.
+compose=(docker compose -p "$checkout" -f docker-compose.yml)
+if [[ $env_name == staging ]]; then
+    compose+=(-f deploy/compose.staging.yml)
+    mkdir -p "$passed"
+fi
 
-set_app_tag() {
-    if grep -q '^APP_TAG=' .env; then
-        sed -i "s/^APP_TAG=.*/APP_TAG=$1/" .env
-    else
-        printf '\nAPP_TAG=%s\n' "$1" >>.env
-    fi
-}
-
-# Chained with && because callers test the result, which disables set -e inside.
 switch_to() {
-    git checkout --quiet --detach "$1" &&
-        APP_TAG="sha-$1" docker compose up -d --no-deps --no-build --pull never \
-            --wait --wait-timeout "$WAIT_TIMEOUT" "$SERVICE"
+    # Tracked production PDFs must stay readable by the container's non-root user.
+    (umask 022; git checkout --quiet --detach "$1") &&
+        APP_IMAGE="$image@$2" "${compose[@]}" up -d --no-deps --no-build --pull never \
+            --wait --wait-timeout "${DEPLOY_WAIT_TIMEOUT:-300}" medical-rag
 }
 
-# Keeps the running image and the one before it, for a quick rollback.
-prune_images() {
-    docker image ls "$IMAGE" --format '{{.Tag}}' |
-        grep -E '^sha-[0-9a-f]{40}$' |
-        grep -vxF -e "sha-$1" -e "sha-${2:-none}" |
-        while read -r tag; do docker image rm "$IMAGE:$tag" >/dev/null 2>&1 || true; done
+# Keep the two fields together across interruption. The temporary file is on the
+# same filesystem and is readable only by the deploy user.
+record_release() {
+    local tmp
+    tmp=$(mktemp .env.XXXXXXXX) || return 1
+    if awk '!/^(APP_IMAGE|DEPLOY_COMMIT)=/' .env > "$tmp" &&
+        printf 'APP_IMAGE=%s@%s\nDEPLOY_COMMIT=%s\n' "$image" "$digest" "$target" >> "$tmp" &&
+        mv -f "$tmp" .env; then
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
 }
 
-main() {
-    cd "$APP_DIR"
-    [[ -f .env ]] || die "$APP_DIR/.env is missing"
-    mkdir -p "$STATE_DIR"
-    exec 9>"$STATE_DIR/lock"
-    flock -n 9 || { log "another deploy is running"; exit 0; }
+current=$(sed -n 's/^DEPLOY_COMMIT=//p' .env)
+ref=$(sed -n 's/^APP_IMAGE=//p' .env)
+previous=${ref#*@}
+if [[ -n "$current$ref" ]]; then
+    [[ $current =~ ^[0-9a-f]{40}$ && $previous =~ ^sha256:[0-9a-f]{64}$ &&
+       $ref == "$image@$previous" ]] || die "invalid release fields in .env"
+fi
 
-    local current
-    current=$(deployed_commit)
-    # A timeout or reboot can leave the container and checkout ahead of .env.
-    # Restore the last healthy version even if GitHub is currently unreachable.
-    if [[ -f "$STATE_DIR/pending" && -n "$current" ]]; then
-        log "recovering interrupted deployment at $current"
-        switch_to "$current" || die "recovery failed; $SERVICE may be down"
-        rm -f "$STATE_DIR/pending"
-    fi
-
-    git fetch --quiet origin main
-    local explicit=false target
-    if [[ $# -gt 0 ]]; then
-        explicit=true
-        [[ $# == 1 ]] || die "usage: deploy.sh [commit]"
-        target=$(git rev-parse --verify --quiet --end-of-options "$1^{commit}") || die "unknown commit: $1"
-        git merge-base --is-ancestor "$target" origin/main || die "$target is not on main"
-    else
-        target=$(git rev-parse origin/main)
-    fi
-
-    if ! $explicit && [[ "$target" == "$current" ]]; then
-        exit 0
-    fi
-    if ! $explicit && [[ "$(cat "$STATE_DIR/failed" 2>/dev/null)" == "$target" ]]; then
-        exit 0 # logged when it failed; retried once main moves on, or by hand
-    fi
-
-    # Checking out an older tree without the script would break future timer runs.
-    git cat-file -e "$target:scripts/deploy.sh" || die "$target lacks deployment support"
-    local ref="$IMAGE:sha-$target"
-    if ! docker manifest inspect "$ref" >/dev/null 2>&1; then
-        if $explicit; then die "$ref is not in the registry"; fi
-        # CI is still building it, or its tests failed. Log once per commit, not every tick.
-        if [[ "$(cat "$STATE_DIR/waiting" 2>/dev/null)" != "$target" ]]; then
-            log "waiting for CI to publish $ref"
-            echo "$target" >"$STATE_DIR/waiting"
-        fi
-        exit 0
-    fi
-
-    log "deploying $target (running: ${current:-unknown})"
-    docker pull --quiet "$ref" >/dev/null
-
-    touch "$STATE_DIR/pending"
-    if switch_to "$target" && set_app_tag "sha-$target"; then
-        rm -f "$STATE_DIR/pending" "$STATE_DIR/failed" "$STATE_DIR/waiting"
-        if [[ "$target" != "$current" ]]; then
-            prune_images "$target" "$current" || true
-        fi
-        log "deployed $target"
-        exit 0
-    fi
-
-    echo "$target" >"$STATE_DIR/failed"
-    if [[ -z "$current" ]]; then
-        die "deploy of $target failed and there is no previous deploy to roll back to"
-    fi
-    log "deploy of $target failed; rolling back to $current"
-    switch_to "$current" || die "ROLLBACK to $current FAILED; $SERVICE may be down"
-    rm -f "$STATE_DIR/pending"
-    die "deploy of $target failed; rolled back to $current"
+restore() {
+    echo "Restoring $env_name $current"
+    switch_to "$current" "$previous" || die "rollback failed; recovery will retry"
+    rm -f "$state/pending"
 }
 
-# Everything runs inside main, which bash reads in full before it starts. The script then
-# keeps running its own version after git checkout replaces this file.
-main "$@"
+# Recover before contacting GitHub, including after a reboot or failed rollback.
+if [[ -f "$state/pending" && -n "$current" ]]; then
+    restore
+fi
+
+git fetch --quiet origin main
+if [[ $env_name == staging ]]; then
+    target=$(git rev-parse origin/main)
+    tag=sha-$target
+else
+    tag=production
+fi
+
+# Resolve once. Pull, Compose and rollback all use immutable registry digests.
+digest=$(docker buildx imagetools inspect "$image:$tag" | awk '/^Digest:/ {print $2}') ||
+    die "cannot resolve $tag (check CI, registry access or promotion)"
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid image digest"
+if [[ $env_name == production ]]; then
+    [[ -f "$passed/$digest" ]] || die "no staging pass for $digest"
+    target=$(cat "$passed/$digest")
+fi
+if [[ ! $target =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$target" origin/main; then
+    die "release is not on main"
+fi
+
+if [[ $# == 1 ]]; then
+    if [[ $digest == "$previous" && $target == "$current" &&
+          ( $env_name == production || -f "$passed/$digest" ) ]]; then
+        exit 0
+    fi
+    if [[ -f "$state/failed" && $(cat "$state/failed") == "$digest" ]]; then
+        exit 0
+    fi
+fi
+
+echo "Deploying $env_name $target $digest"
+docker pull --quiet "$image@$digest" >/dev/null
+revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image@$digest")
+[[ $revision == "$target" ]] || die "image revision does not match $target"
+
+validate() {
+    if [[ $env_name == staging ]]; then
+        python3 scripts/check_staging.py
+    fi
+}
+
+touch "$state/pending"
+if switch_to "$target" "$digest" && validate && record_release; then
+    if [[ $env_name == staging ]]; then
+        echo "$target" > "$state/pass.tmp"
+        mv "$state/pass.tmp" "$passed/$digest"
+    fi
+    rm -f "$state/pending" "$state/failed"
+    echo "Deployed $env_name $target $digest"
+else
+    echo "$digest" > "$state/failed"
+    [[ -n "$current" ]] || die "first deployment failed; no previous deploy to restore"
+    restore
+    die "deployment failed; rolled back to $current"
+fi

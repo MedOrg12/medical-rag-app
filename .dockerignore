@@ -16,6 +16,7 @@ build/
 logs/
 *.log
 .env
+.env.????????
 .DS_Store
 old_code/
 tests/
